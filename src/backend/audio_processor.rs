@@ -5,7 +5,6 @@ pub struct AudioProcessor {
     sample_rate: f32,
     current_gain_db: f32,
     recovery_db: f32,
-    previous_peak: f32,
     target_gain_db: f32,
     limiter_gain_db: f32,
     detector_db: f32,
@@ -47,7 +46,6 @@ impl AudioProcessor {
             sample_rate,
             current_gain_db: 0.0,
             recovery_db: 0.0,
-            previous_peak: 0.0,
             target_gain_db: 0.0,
             limiter_gain_db: 0.0,
             detector_db: f32::NEG_INFINITY,
@@ -361,11 +359,7 @@ impl AudioProcessor {
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
             .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
         let quiet = ((-24.0 - raw_input_db) / 3.0).clamp(0.0, 1.0);
-        // A block starting with a dip can hide a loud return in its RMS.
-        // Allow more headroom only on a falling or steady peak.
-        let peak_limit = self.previous_peak.clamp(0.10, 0.16);
-        self.previous_peak = peak;
-        let soft_peak = ((peak_limit - peak) / 0.04).clamp(0.0, 1.0);
+        let soft_peak = ((0.12 - peak) / 0.02).clamp(0.0, 1.0);
         let band_loss = (raw_input_db - input_db).clamp(0.0, 3.0) * quiet * soft_peak;
         let bound = |g: f32| {
             let cut = (-g).max(0.0);

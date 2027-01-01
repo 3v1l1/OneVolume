@@ -57,7 +57,7 @@ impl Opening {
         // qualify for the wider peak range on the returning edge.
         let soft = peak < 0.11 && power < 0.005;
         self.modulation = self.modulation.saturating_sub(n);
-        if raw_peak >= 0.26 {
+        if raw_peak >= 0.125 {
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;

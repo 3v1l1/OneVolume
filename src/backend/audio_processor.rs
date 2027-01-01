@@ -352,13 +352,21 @@ impl AudioProcessor {
             Self::RELEASE_SECONDS,
         );
 
-        // Temporarily cancel attenuation on clearly quieter material.
-        // Taper near the noise floor and target. Never turn a cut into
-        // a boost, carry compensation onto a loud return, or alter the
-        // slow controller's memory. Both channels share the same ramp.
+        // The band envelopes can still attenuate quiet openings while
+        // releasing a loud passage. Keep the original taper and limit the
+        // *total* extra correction to 0.95 dB, including mixed blocks.
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
             .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
-        let bound = |g: f32| (-g).clamp(0.0, 12.0) * weight;
+        let band_loss = (raw_input_db - input_db).max(0.0);
+        let bound = |g: f32| {
+            let cut = (-g).max(0.0);
+            let original = cut.min(12.0) * weight;
+            let remaining = (cut - original).max(0.0)
+                * ((raw_input_db + 35.0) / 5.0).clamp(0.0, 1.0);
+            let restore = band_loss * (cut / 2.0).min(1.0);
+            let extra = ((remaining + restore) * weight).min(0.95);
+            (original + extra).min(12.0)
+        };
         let start = self.recovery_db.min(bound(previous_gain_db));
         self.recovery_db = if is_silent {
             self.recovery_db
@@ -1034,6 +1042,46 @@ mod dialogue_curve_tests {
             }
             assert!(loud.is_finite() && dip.is_finite(), "both output levels must be finite");
             assert!(loud - dip >= 9.0, "block {block}: contrast {:.2}", loud - dip);
+        }
+    }
+    #[test]
+    fn quiet_tone_level_returns_promptly_after_loud() {
+        for block in [128, 480, 512, 1024] {
+            for level in [-36.0, -28.0] {
+                let mut p = AudioProcessor::new(48000.0);
+                render(&mut p, block, -10.0, 96000);
+                let out = render(&mut p, block, level, 4800);
+                println!("block {block}, {level} dB: first 100 ms {:+.2} dB", out - level);
+                assert!(out - level >= -1.5 && out - level <= 0.5,
+                    "block {block}, level {level}: {:+.2}", out - level);
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_block_after_short_dip_limits_peak_and_rms_rise() {
+        // Unmodified 1.0.1 reference levels in dBFS, measured with
+        // the same phase resets, gain history and callback alignment.
+        for (hz, offset, dip_frames, dip_db, rms_ref, peak_ref) in [
+            (1000.0, 1, 480, -36.0, -29.99, -20.90),
+            (100.0, 128, 768, -30.0, -31.08, -26.58),
+        ] {
+            let mut samples = vec![0.0_f32; offset];
+            for (db, frames) in [(-10.0_f32, 24000), (dip_db, dip_frames), (-21.0, 4800)] {
+                let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
+                samples.extend((0..frames).map(|i|
+                    peak * (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin()));
+            }
+            let mut p = AudioProcessor::new(48000.0);
+            for block in samples.chunks_mut(512) {
+                let mut right = block.to_vec();
+                p.process_stereo(block, &mut right);
+            }
+            let tail = &samples[samples.len() - 4800..];
+            let rms = AudioProcessor::rms_db(&tail[..960]);
+            let peak = 20.0 * tail[..2400].iter().map(|x| x.abs()).fold(0.0, f32::max).log10();
+            assert!((rms - rms_ref).abs() <= 1.0, "{hz} Hz, 20 ms RMS {rms}");
+            assert!((peak - peak_ref).abs() <= 1.0, "{hz} Hz, 50 ms peak {peak}");
         }
     }
 }

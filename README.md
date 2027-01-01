@@ -32,7 +32,9 @@ Uninstall keeps session reports in the XDG state directory, normally ~/.local/st
 
 The Zorin OS test build passed 70 Python and 82 Rust tests with one Rust test ignored. A clean local clone installed in a temporary home, routed Flatpak VLC through OneVolume and returned it to direct stereo on exit.
 
-On 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material. Physical speaker levelling remains unverified.
+Before the latest recovery adjustment, on 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material. Physical speaker levelling remains unverified.
+
+The current processor allows up to 0.95 dB of additional recovery inside the existing 12 dB cap. Replaying the same two clips at 48 kHz across three block sizes, two levels and three gaps reduced openings more than 1 dB below input from 18 to 15 of 36. Median recovery to within 2 dB below input improved from 70 to 40 ms. The worst opening was still 7.69 dB below input. These are offline comparisons on two voices. The adjustment applies to other audio as well.
 
 - Positive gain is bounded using each block’s original level and peak. Entering bypass resets the processor. Quiet passages can temporarily recover up to 12 dB of attenuation towards unity, with a faster rise than the normal controller. Listen for pumping, abrupt changes and the opening syllables of speech. This rule applies to music too.
 - For calls without a microphone stream, close the app and run `~/.local/bin/onevolume-beta --players-only`. This session excludes all supported browsers including video tabs. Ordinary launches retain browser processing.

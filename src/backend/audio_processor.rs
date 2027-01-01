@@ -352,13 +352,20 @@ impl AudioProcessor {
             Self::RELEASE_SECONDS,
         );
 
-        // Temporarily cancel attenuation on clearly quieter material.
-        // Taper near the noise floor and target. Never turn a cut into
-        // a boost, carry compensation onto a loud return, or alter the
-        // slow controller's memory. Both channels share the same ramp.
+        // Keep the original recovery window. The band envelopes release
+        // over 150 ms and can still attenuate a soft opening after a cut.
+        // Recover only measured band loss while the slow rider is cutting.
+        // Fade the extra correction out before a louder or mixed block.
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
             .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
-        let bound = |g: f32| (-g).clamp(0.0, 12.0) * weight;
+        let quiet = ((-24.0 - raw_input_db) / 3.0).clamp(0.0, 1.0);
+        let soft_peak = ((0.16 - peak) / 0.06).clamp(0.0, 1.0);
+        let band_loss = (raw_input_db - input_db).clamp(0.0, 3.0) * quiet * soft_peak;
+        let bound = |g: f32| {
+            let cut = (-g).max(0.0);
+            let restore = band_loss * (cut / 2.0).min(1.0);
+            (cut + restore).min(12.0) * weight
+        };
         let start = self.recovery_db.min(bound(previous_gain_db));
         self.recovery_db = if is_silent {
             self.recovery_db
@@ -1034,6 +1041,19 @@ mod dialogue_curve_tests {
             }
             assert!(loud.is_finite() && dip.is_finite(), "both output levels must be finite");
             assert!(loud - dip >= 9.0, "block {block}: contrast {:.2}", loud - dip);
+        }
+    }
+    #[test]
+    fn quiet_tone_level_returns_promptly_after_loud() {
+        for block in [128, 480, 512, 1024] {
+            for level in [-36.0, -28.0] {
+                let mut p = AudioProcessor::new(48000.0);
+                render(&mut p, block, -10.0, 96000);
+                let out = render(&mut p, block, level, 4800);
+                println!("block {block}, {level} dB: first 100 ms {:+.2} dB", out - level);
+                assert!(out - level >= -1.5 && out - level <= 0.5,
+                    "block {block}, level {level}: {:+.2}", out - level);
+            }
         }
     }
 }

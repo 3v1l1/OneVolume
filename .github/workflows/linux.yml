@@ -14,6 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  speech:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: b458b134ba6af438986e86ca88313cfb91de2b36
+          path: baseline
+      - run: |
+          echo 'mod multiband; mod audio_processor;' > src/backend/probes.rs
+          rustc --edition=2024 --test -O src/backend/probes.rs -o probes
+          ./probes dialogue_curve_tests --nocapture
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y espeak ffmpeg python3-numpy
+          /usr/bin/python3 compare_recovery.py
   distro:
     name: ${{ matrix.image }}
     runs-on: ubuntu-24.04
@@ -100,7 +118,7 @@ jobs:
           RUSTFLAGS="-D warnings" python3 onevolume.py --install
           grep -E 'Ran [0-9]+ tests|test result:' "$log"
           grep -q 'Ran 72 tests' "$log"
-          grep -q '83 passed; 0 failed; 1 ignored' "$log"
+          grep -q '84 passed; 0 failed; 1 ignored' "$log"
           cmp target/release/onevolume "$HOME/.local/lib/onevolume-beta/onevolume"
           desktop-file-validate "$HOME/.local/share/applications/onevolume-beta.desktop"
           launcher="$HOME/.local/bin/onevolume-beta"

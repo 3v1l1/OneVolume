@@ -1375,4 +1375,23 @@ mod preview_tests {
             }
         }
     }
+
+    #[test]
+    fn tonal_return_across_block_boundaries() {
+        for shift in [0, 32, 64, 96, 127] {
+            for duration in [7, 16, 45] {
+                let mut signal = vec![0.0; shift];
+                signal.extend(tone(300, 440.0, -10.0));
+                signal.extend(tone(duration, 440.0, -30.0));
+                let start = signal.len();
+                signal.extend(tone(100, 440.0, -21.0));
+                let peak = |preview| {
+                    let out = play(&signal, 128, preview);
+                    let top = out[start..start+2400].iter().map(|v| v.abs()).fold(0.0, f32::max);
+                    20.0 * top.log10()
+                };
+                assert!(peak(true) <= peak(false) + 1.0, "{shift} {duration}");
+            }
+        }
+    }
 }

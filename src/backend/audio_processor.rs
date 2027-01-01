@@ -5,12 +5,52 @@ pub struct AudioProcessor {
     sample_rate: f32,
     current_gain_db: f32,
     recovery_db: f32,
+    opening: Opening,
     target_gain_db: f32,
     limiter_gain_db: f32,
     detector_db: f32,
     pause_samples: usize,
     resume_left: usize,
     multiband: MultibandProcessor,
+}
+
+// At 48 kHz, analyse half-millisecond slices using at most 2.5 ms
+// already waiting in the queue. Preview frames are never consumed.
+#[derive(Debug, Clone, Copy, Default)]
+struct Opening {
+    loud: usize,
+    left: usize,
+    soft: usize,
+    mix: f32,
+}
+
+impl Opening {
+    fn observe(&mut self, power: f32, peak: f32, n: usize) -> f32 {
+        // Require sustained high energy to arm. A repeating 100 ms dip
+        // cannot repeatedly open this window.
+        if power > 0.032 {
+            self.loud = (self.loud + n).min(8640);
+            if self.loud >= 8640 {
+                self.left = 7680;
+                self.soft = 0;
+            }
+        } else if power > 1e-6 {
+            self.loud = self.loud.saturating_sub(n * 4);
+            self.left = self.left.saturating_sub(n);
+        }
+        // Withdraw before an attack, including one straddling a block.
+        let attack = power >= 0.023 || peak > 0.26;
+        let returning = self.soft >= 144 && power > 0.006 && peak * peak < 3.6 * power;
+        if attack || returning {
+            if self.soft > 0 { self.left = 0; }
+            self.soft = 0;
+            return 0.0;
+        }
+        if self.left == 0 || power < 1e-6 { return 0.0; }
+        self.soft += n;
+        let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
+        gate * (self.left as f32 / 960.0).min(1.0)
+    }
 }
 
 impl AudioProcessor {
@@ -46,6 +86,7 @@ impl AudioProcessor {
             sample_rate,
             current_gain_db: 0.0,
             recovery_db: 0.0,
+            opening: Opening::default(),
             target_gain_db: 0.0,
             limiter_gain_db: 0.0,
             detector_db: f32::NEG_INFINITY,
@@ -200,7 +241,11 @@ impl AudioProcessor {
     }
 
     pub fn process_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.process_inner(left, right, true, false);
+        self.process_inner(left, right, true, false, &[]);
+    }
+
+    pub fn process_preview(&mut self, left: &mut [f32], right: &mut [f32], preview: &[[f32;2]]) {
+        self.process_inner(left, right, true, false, preview);
     }
 
     #[cfg(any(test, not(feature = "dual-probe")))]
@@ -212,7 +257,7 @@ impl AudioProcessor {
     #[cfg(any(test, not(feature = "dual-probe")))]
     pub(crate) fn process_trial(&mut self, left: &mut [f32], right: &mut [f32],
                                 falling: bool) -> f32 {
-        self.process_inner(left, right, true, falling)
+        self.process_inner(left, right, true, falling, &[])
     }
 
     // Float audio may legitimately exceed unity. Reject only invalid data
@@ -227,7 +272,7 @@ impl AudioProcessor {
     }
 
     fn process_inner(&mut self, left: &mut [f32], right: &mut [f32],
-                     trial: bool, falling: bool) -> f32 {
+                     trial: bool, falling: bool, preview: &[[f32;2]]) -> f32 {
         let n = left.len().min(right.len());
 
         if n == 0 {
@@ -276,6 +321,27 @@ impl AudioProcessor {
         let peak_budget = -6.0 - 20.0 * peak.max(1e-9).log10();
         let budget = (-18.0 - raw_input_db).min(peak_budget).max(0.0);
         self.current_gain_db = self.current_gain_db.min(budget);
+
+        let mut slices = [(0.0_f32,0.0_f32); 342];
+        let previewing = preview.len() >= 120 && n <= 8192 && self.sample_rate == 48000.0;
+        if previewing {
+            for (i,slot) in (0..n).step_by(24).zip(slices.iter_mut()) {
+                let count = (n-i).min(24);
+                let mut energy = 0.0;
+                let mut top = 0.0_f32;
+                for j in i..i+120 {
+                    let [a,b] = if j<n { [left[j],right[j]] } else { preview[j-n] };
+                    let v = a.abs().max(b.abs());
+                    energy += v*v;
+                    top = top.max(v);
+                }
+                let raw = left[i..i+count].iter().zip(&right[i..i+count])
+                    .map(|(a,b)| a*a+b*b).sum::<f32>();
+                *slot = (raw,self.opening.observe(energy/120.0,top,count));
+            }
+        } else {
+            self.opening = Opening::default();
+        }
 
         // Adaptive stereo-linked frequency compression.
         self.multiband.process_stereo(left, right);
@@ -382,6 +448,21 @@ impl AudioProcessor {
         // ------------------------------------------------------------
         // 4. Independent final peak limiter
         // ------------------------------------------------------------
+
+        if previewing {
+            for ((l,r),(raw,weight)) in left.chunks_mut(24).zip(right.chunks_mut(24)).zip(slices) {
+                let power = l.iter().zip(r.iter()).map(|(a,b)| a*a+b*b).sum::<f32>();
+                let correction = ((raw / power.max(1e-18)).sqrt() - 1.0).clamp(0.0, 2.98);
+                let target = if previous_gain_db < 0.0 { weight * correction } else { 0.0 };
+                let step = (target-self.opening.mix)/l.len() as f32;
+                for (a,b) in l.iter_mut().zip(r.iter_mut()) {
+                    self.opening.mix += step;
+                    *a *= 1.0+self.opening.mix;
+                    *b *= 1.0+self.opening.mix;
+                }
+                self.opening.mix = target;
+            }
+        }
 
         self.apply_peak_limiter(
             left,

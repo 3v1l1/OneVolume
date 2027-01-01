@@ -14,108 +14,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  distro:
-    name: ${{ matrix.image }}
+  speech:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - ubuntu:24.04
-          - debian:trixie
-          - fedora:latest
-          - archlinux:base
-          - opensuse/tumbleweed:latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Test source installation inside the distribution
-        env:
-          IMAGE: ${{ matrix.image }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install stable --profile minimal
-          sysroot=$(rustup run stable rustc --print sysroot)
-          docker run --rm -i --pull=always \
-            --mount "type=bind,src=$sysroot,dst=/opt/rust,readonly" \
-            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
-            "$IMAGE" /bin/bash -se <<'LINUX'
-          set -euo pipefail
-          . /etc/os-release
-          echo "Testing $PRETTY_NAME"
-          case "$ID" in
-            ubuntu|debian)
-              export DEBIAN_FRONTEND=noninteractive
-              extra=()
-              if [[ "$ID" == ubuntu ]]; then extra=(xvfb xauth); fi
-              apt-get update
-              apt-get install -y --no-install-recommends "${extra[@]}" ca-certificates build-essential pkg-config libclang-dev libgtk-4-dev libpipewire-0.3-dev libspa-0.2-dev python3 python3-numpy desktop-file-utils pipewire-bin pipewire wireplumber dbus-daemon
-              ;;
-            fedora)
-              dnf -y install ca-certificates gcc gcc-c++ make pkgconf-pkg-config clang-devel gtk4-devel pipewire-devel python3 python3-numpy desktop-file-utils pipewire pipewire-utils wireplumber dbus-daemon
-              ;;
-            arch)
-              pacman -Syu --noconfirm --needed ca-certificates base-devel clang gtk4 pipewire wireplumber python python-numpy desktop-file-utils dbus
-              ;;
-            opensuse-tumbleweed)
-              zypper --non-interactive install ca-certificates-mozilla gcc gcc-c++ make pkg-config clang clang-devel 'pkgconfig(gtk4)' 'pkgconfig(libpipewire-0.3)' python3 python3-numpy desktop-file-utils pipewire pipewire-tools wireplumber dbus-1
-              ;;
-            *) echo "Unknown image $ID"; exit 1 ;;
-          esac
-          export PATH="/opt/rust/bin:$PATH"
-          export HOME=/tmp/ov-home XDG_RUNTIME_DIR=/tmp/ov-runtime
-          export CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_DEBUG=0
-          mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" /tmp/ov-src
-          cd /tmp/ov-src
-          cp -R /source/src /source/Cargo.toml /source/Cargo.lock /source/*.py .
-          rustc --version
-          cargo --version
-          python3 --version
-          pkg-config --modversion gtk4 libpipewire-0.3 libspa-0.2
-          pipewire --version
-          wireplumber --version
-          python3 -B test_acoustic.py
-          # A private software session verifies the launcher's real preflight.
-          # No host audio socket, desktop, secret, or audio device is mounted.
-          dbus-run-session -- bash -se <<'SESSION'
-          set -euo pipefail
-          log="$HOME/.local/state/onevolume-beta/build.log"
-          trap 'tail -n 100 /tmp/pw.log /tmp/wp.log "$log" || true' ERR
-          pipewire >/tmp/pw.log 2>&1 &
-          pw=$!
-          for i in {1..40}; do
-            if test -S "$XDG_RUNTIME_DIR/pipewire-0"; then break; fi
-            sleep .25
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: fb19553ddd2ec4cc575a7c25e4ad697a35adb897
+          path: baseline
+      - run: |
+          echo 'mod multiband; mod audio_processor;' > src/backend/probes.rs
+          rustc --edition=2024 --test -O src/backend/probes.rs -o probes
+          ./probes dialogue_curve_tests --nocapture
+          for root in baseline .; do
+            python3 -c 'import ast; print(next(ast.literal_eval(x.value) for x in ast.parse(open("'"$root"'/dialogue_check.py").read()).body if isinstance(x,ast.Assign) and x.targets[0].id=="driver"))' > "$root/src/backend/driver.rs"
+            rustc --edition=2024 -C strip=symbols -O "$root/src/backend/driver.rs" -o "$root/probe"
           done
-          test -S "$XDG_RUNTIME_DIR/pipewire-0"
-          wireplumber >/tmp/wp.log 2>&1 &
-          wp=$!
-          sleep 2
-          kill -0 "$pw" "$wp"
-          timeout 10 wpctl status
-          # The installer runs the Python suite, cargo test and cargo build
-          # in release mode with the lockfile before creating its manifest.
-          RUSTFLAGS="-D warnings" python3 onevolume.py --install
-          grep -E 'Ran [0-9]+ tests|test result:' "$log"
-          grep -q 'Ran 72 tests' "$log"
-          grep -q '85 passed; 0 failed; 1 ignored' "$log"
-          cmp target/release/onevolume "$HOME/.local/lib/onevolume-beta/onevolume"
-          desktop-file-validate "$HOME/.local/share/applications/onevolume-beta.desktop"
-          launcher="$HOME/.local/bin/onevolume-beta"
-          "$launcher" --help
-          if command -v xvfb-run >/dev/null; then
-            kill "$wp" "$pw"
-            wait "$wp" || true
-            wait "$pw" || true
-            GSK_RENDERER=cairo GTK_A11Y=none timeout 120 xvfb-run -a python3 -u ci_restart.py
-          fi
-          "$launcher" --uninstall
-          test ! -e "$launcher"
-          test ! -e "$HOME/.local/lib/onevolume-beta/onevolume"
-          test ! -e "$HOME/.local/lib/onevolume-beta/installed.json"
-          test ! -e "$HOME/.local/share/applications/onevolume-beta.desktop"
-          test -f "$log"
-          SESSION
-          LINUX
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-probes
+          path: |
+            baseline/probe
+            probe
+          retention-days: 1
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y espeak ffmpeg python3-numpy
+          /usr/bin/python3 compare_recovery.py

@@ -24,6 +24,7 @@ struct Opening {
     remaining: usize,
     mix: f32,
     variable_frames: usize,
+    hold: usize,
     history: usize,
     maximum: f32,
     sum: f32,
@@ -36,12 +37,12 @@ impl Opening {
     // Power and peak include the preview. raw_peak and energy cover
     // only this slice so each input frame contributes to history once.
     fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, energy: f32, n: usize) -> f32 {
-        if power > 0.032 || raw_peak < 0.001 {
+        if power > 0.050 || raw_peak < 0.001 {
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;
         }
-        if power > 0.032 {
+        if power > 0.050 {
             self.loud = (self.loud + n).min(Self::ARM);
             self.remaining = if self.loud >= Self::ARM { Self::WINDOW } else { 0 };
             self.variable_frames = 0;
@@ -57,7 +58,7 @@ impl Opening {
         self.remaining = self.remaining.saturating_sub(n);
         // Distinguish steady moderate dips from syllables by their
         // envelope over 5 ms. Do not count a preceding loud tail.
-        if raw_peak > 0.30 {
+        if raw_peak > 0.38 {
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;
@@ -69,7 +70,7 @@ impl Opening {
         self.variable_frames = self.variable_frames.saturating_sub(n);
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;
-            if mean > 0.00003 && self.maximum*self.maximum > 3.2*mean {
+            if mean > 0.00003 && self.maximum*self.maximum > 3.0*mean {
                 self.variable_frames = 960;
             }
             self.history = 0;
@@ -483,10 +484,25 @@ impl AudioProcessor {
                 let mut top = 0.0_f32;
                 let mut now = 0.0_f32;
                 let mut recent = 0.0;
+                let mut slope = 0.0_f32;
+                let mut curvature = 0.0_f32;
+                let mut last = [0.0; 2];
+                let mut diff = [0.0; 2];
                 let mut next_sum = 0.0;
                 let mut next_peak = 0.0_f32;
                 for j in i..i+120 {
                     let [a,b] = if j<n { dry[j] } else { preview[j-n] };
+                    if j >= i+24 {
+                        for (k, sample) in [a,b].iter().enumerate() {
+                            let delta = sample - last[k];
+                            if j >= i+26 {
+                                slope += delta * delta;
+                                curvature += (delta - diff[k]).powi(2);
+                            }
+                            diff[k] = delta;
+                            last[k] = *sample;
+                        }
+                    }
                     let v = a.abs().max(b.abs());
                     if j >= i+24 { next_sum += v*v; next_peak = next_peak.max(v); }
                     energy += v*v;
@@ -496,7 +512,19 @@ impl AudioProcessor {
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let target = if previous_gain_db < 0.0 && !sustained { weight } else { 0.0 };
+                let varied = self.opening.variable_frames > 0 && curvature > 0.024 * slope;
+                let bass = slope < 0.0005 * next_sum;
+                if (sustained && !varied) || (bass && next_peak > 0.1) {
+                    self.opening.hold = 240;
+                }
+                self.opening.hold = self.opening.hold.saturating_sub(end-i);
+                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 {
+                    if varied && self.opening.remaining > 0 && next_sum > 0.0001*96.0 {
+                        weight.max(((0.39-top)/0.03).clamp(0.0,1.0)
+                            .min(((0.05-energy/120.0)/0.009).clamp(0.0,1.0))
+                            * (self.opening.remaining as f32 / 960.0).min(1.0))
+                    } else { weight }
+                } else { 0.0 };
                 let step = (target-self.opening.mix)/(end-i) as f32;
                 for j in i..end {
                     self.opening.mix += step;

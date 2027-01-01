@@ -100,6 +100,8 @@ mod tests {
 
         assert!(gain < -5.0);
         assert!(gain >= -12.0);
+        limiter.reset();
+        assert_eq!(limiter.current_gain_db(), 0.0);
     }
 
     #[test]

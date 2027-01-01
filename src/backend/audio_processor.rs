@@ -62,6 +62,7 @@ impl AudioProcessor {
         self.limiter_gain_db
     }
 
+    #[cfg(test)]
     fn rms_db(samples: &[f32]) -> f32 {
         if samples.is_empty() {
             return f32::NEG_INFINITY;
@@ -202,11 +203,13 @@ impl AudioProcessor {
         self.process_inner(left, right, true, false);
     }
 
+    #[cfg(any(test, not(feature = "dual-probe")))]
     pub(crate) fn reset_trial_timing(&mut self) {
         self.pause_samples = 0;
         self.resume_left = 0;
     }
 
+    #[cfg(any(test, not(feature = "dual-probe")))]
     pub(crate) fn process_trial(&mut self, left: &mut [f32], right: &mut [f32],
                                 falling: bool) -> f32 {
         self.process_inner(left, right, true, falling)

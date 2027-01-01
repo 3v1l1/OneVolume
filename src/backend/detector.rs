@@ -49,5 +49,7 @@ mod tests {
         assert!(Detector::is_supported("Firefox"));
         assert!(Detector::is_supported("Brave"));
         assert!(Detector::is_supported("Chromium"));
+        assert!(Detector::is_audio_playback_stream("Stream/Output/Audio"));
+        assert!(!Detector::is_audio_playback_stream("Stream/Input/Audio"));
     }
 }

@@ -1,5 +1,6 @@
 mod app;
 mod backend;
+#[cfg(test)]
 mod config;
 mod diagnostics;
 mod state;

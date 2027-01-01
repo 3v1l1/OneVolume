@@ -183,7 +183,7 @@ class Stats:
             self.refills or 'No refill timing reported',
             f'Between consecutive active samples: short reads {self.steadys} | dropped frames {self.steadyd}',
             'Queue depth excludes device latency. Counts around transitions may include normal stops.',''])
-import signal
+import signal, threading
 def say(*args): print(*args,flush=True)
 def stop(p):
     if p.poll() is None:
@@ -193,12 +193,88 @@ def stop(p):
             p.kill()
             p.wait(timeout=3)
 
-def run(players_only=False):
+
+def bluetooth_output():
+    """Identify the effective default by address, independent of recycled IDs."""
+    def pulse(*args):
+        return subprocess.check_output(['pactl', *args], text=True, timeout=3,
+                                       stderr=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C'))
+    name = pulse('get-default-sink').strip()
+    match = re.fullmatch(r'bluez_(?:output|sink)\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})(?:\.\d+)?', name)
+    if not match:
+        return None
+    for row in pulse('list', 'short', 'sinks').splitlines():
+        fields = row.split()
+        if len(fields) >= 5 and fields[1] == name and fields[4] in ('1ch', '2ch'):
+            return match[1].replace('_', ':').upper(), int(fields[4][0])
+    return None
+
+
+def stereo_address():
+    if not all(shutil.which(x) for x in ('pactl', 'bluetoothctl')):
+        return None
+    try:
+        out = bluetooth_output()
+        return out[0] if out and out[1] == 2 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def idle_mono(address, expected):
+    if expected is None or bluetooth_output() != (address, 1):
+        return False
+    if subprocess.check_output(['pactl', 'list', 'short', 'source-outputs'],
+                               timeout=3, stderr=subprocess.DEVNULL).strip():
+        return False
+    graph = json.loads(subprocess.check_output(['pw-dump'], timeout=3, stderr=subprocess.DEVNULL))
+    if cookie(graph) != expected:
+        return False
+    for obj in graph:
+        info = obj.get('info') or {}
+        props = info.get('props') or {}
+        kind = str(props.get('media.class', ''))
+        if kind == 'Stream/Input/Audio':
+            return False
+        if kind == 'Stream/Output/Audio' and props.get('node.name') != 'onevolume-output':
+            if info.get('state') != 'idle' and info.get('state') != 'suspended':
+                return False
+            if str(props.get('media.role', '')).lower() in ('phone', 'communication'):
+                return False
+    return True
+
+
+def recover_bluetooth(address, expected, cancel):
+    """One attempt on a replacement server. Never change the default output."""
+    try:
+        for delay in (15, 1):
+            if cancel.wait(delay) or not idle_mono(address, expected):
+                return
+        if cancel.is_set():
+            return
+        def bluez(*args):
+            subprocess.run(['bluetoothctl', *args], check=True, timeout=20,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        say('Trying to restore Bluetooth stereo after audio server restart.')
+        try:
+            bluez('disconnect', address)
+            time.sleep(3)
+        finally:
+            # If the window closes mid-disconnect, still try to restore playback.
+            bluez('connect', address, 'a2dp-sink')
+        say('Bluetooth stereo requested. Check the output in Sound settings.')
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        say('Bluetooth recovery unavailable. Check the output in Sound settings.')
+
+
+def run(players_only=False, recover=False):
+    reconnect = None
     lock=guard()
     restarts=collections.deque()
     while True:
         old=cookie(preflight())
-        if not session(players_only,old):return
+        address = stereo_address() if recover else None
+        if not session(players_only,old,**({"reconnect":reconnect} if reconnect else {})):return
+        reconnect = address
         now=time.monotonic()
         while restarts and now-restarts[0]>=60:
             restarts.popleft()
@@ -207,7 +283,7 @@ def run(players_only=False):
         restarts.append(now)
         say('New PipeWire session detected. Reopening OneVolume. Resume playback if needed.')
 
-def session(players_only,old):
+def session(players_only,old,reconnect=None):
     env=dict(os.environ,OV_DUAL_PROBE='1',ONEVOLUME_ROUTING='live')
     env.pop('OV_VLC_PROBE',None)
     env['OV_PLAYERS_ONLY']='1' if players_only else '0'
@@ -219,9 +295,15 @@ def session(players_only,old):
     say('Starting OneVolume. Close the window or press Ctrl+C to save the report.')
     app=subprocess.Popen([str(binary)],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                          text=True,errors='replace',start_new_session=True)
+    cancel = threading.Event()
+    helper = None
     try:
+        if reconnect:
+            helper = threading.Thread(target=recover_bluetooth, args=(reconnect,old,cancel))
+            helper.start()
         say('App PID',app.pid)
         for line in app.stdout:
+            if 'USER TOGGLE: enabled=false' in line:cancel.set()
             stats.feed(line)
             if "USER TOGGLE: enabled=" in line:enabled=line.strip().endswith("=true")
             if 'OV-' in line or 'error' in line.lower() or 'input=' in line:tail.append(line)
@@ -234,7 +316,9 @@ def session(players_only,old):
         interrupted=True
         say('Ctrl+C received. Saving session.')
     finally:
+        cancel.set()
         stop(app)
+        if helper and helper.ident is not None:helper.join()
         app.stdout.close()
         code=app.returncode
         summary=stats.report('interrupted by Ctrl+C' if interrupted else code)
@@ -256,6 +340,8 @@ def main():
     group=parser.add_mutually_exclusive_group()
     for k in ('install','uninstall','report','install-and-run'):group.add_argument('--'+k,action='store_true')
     parser.add_argument('--players-only',action='store_true',help='Exclude all browser streams for this session')
+    parser.add_argument('--recover-bluetooth',action='store_true',
+                        help='After server replacement, reconnect an idle Bluetooth output that fell from stereo to mono once')
     args=parser.parse_args()
     if args.uninstall:return remove()
     if args.report:return print((state/'summary.txt').read_text())
@@ -263,7 +349,7 @@ def main():
         install()
         if args.install:return
     if not manifest.exists():raise RuntimeError('Use --install from your project directory.')
-    run(args.players_only)
+    run(args.players_only,args.recover_bluetooth)
 if __name__=='__main__':
     try:main()
     except KeyboardInterrupt:sys.exit('Checks interrupted.')

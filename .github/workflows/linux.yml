@@ -77,6 +77,7 @@ jobs:
           pipewire --version
           wireplumber --version
           python3 -B test_acoustic.py
+          python3 -B test_bluetooth.py
           # A private software session verifies the launcher's real preflight.
           # No host audio socket, desktop, secret, or audio device is mounted.
           dbus-run-session -- bash -se <<'SESSION'

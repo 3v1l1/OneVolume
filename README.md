@@ -32,7 +32,7 @@ Uninstall keeps session reports in the XDG state directory, normally ~/.local/st
 
 The Zorin OS test build passed 70 Python and 82 Rust tests with one Rust test ignored. A clean local clone installed in a temporary home, routed Flatpak VLC through OneVolume and returned it to direct stereo on exit.
 
-Before the latest recovery adjustment, on 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material. Physical speaker levelling remains unverified.
+Before the latest recovery adjustment, on 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material.
 
 ### Dialogue after loud scenes
 
@@ -47,16 +47,35 @@ In offline replays of two voices at two levels, three gaps and three block sizes
 
 ## Scope and limitations
 
-- Previous engine tests used Zorin OS, PipeWire 1.0.5, WirePlumber 0.4.17, Brave, Flatpak VLC, built-in speakers and wired headphones. Firefox, Chrome and Chromium are also eligible. Other distributions, Bluetooth, real calls and those additional browsers have not been qualified here.
+- Previous engine tests used Zorin OS, PipeWire 1.0.5, WirePlumber 0.4.17, Brave, Flatpak VLC, built-in speakers and wired headphones. Firefox, Chrome and Chromium are also eligible. Real calls, other Bluetooth hardware and other browser configurations require separate testing.
 - A matching microphone capture can bypass the whole browser, including a muted track. Listen-only calls and notifications can look like media. Disable processing for calls if in doubt. Discord desktop is outside the allowlist.
 - Unsupported streams manually moved to OneVolume Input may be released. Avoid choosing that virtual input as the system default. Ambiguous outputs can cause the app to exit. Multiple processed streams share gain.
 - Quiet dialogue may start softly after loud audio. Sudden loud transitions, including after re-enabling or leaving bypass, may briefly sound louder than expected. The limiter targets sample peaks, with no true-peak guarantee.
 - If playback stops after an audio server restart, resume or reopen the player. If automatic recovery times out, reopen OneVolume. A watchdog exit also requires relaunch. Use the launcher rather than starting multiple raw binaries.
 - On the earlier build, the measured digital monitor delay was 42.67 ms. Device delay and acoustic output were not measured. An eight-hour silent test recorded zero dropped frames, one paused route sample and 160 short reads. Of these, 156 were near transitions, three clustered in two consecutive reports and one lacked context. Audible continuity was not tested.
 
+## Optional Bluetooth recovery
+
+For a Bluetooth speaker that returns in mono after a PipeWire restart, start OneVolume with the speaker already selected in stereo. Install `pactl` and `bluetoothctl` for this optional mode.
+
+```sh
+~/.local/bin/onevolume-beta --recover-bluetooth
+```
+
+This opts in for one launch. After a server replacement, the launcher waits 15 seconds, checks twice one second apart, and attempts a single disconnect and A2DP reconnect only if the same Bluetooth device is still the default and is now mono. It skips detected capture, call and active playback streams. Keep playback paused while waiting. A reconnect interrupts the device and can change its available microphone profile. Avoid this option during calls. The checks cannot prevent a call starting during a reconnect. The launcher does not set the default output or force a device change on a normal launch.
+
+### Tested speaker setup
+
+On openSUSE Tumbleweed with PipeWire 1.6.12, WirePlumber 0.5.21, Firefox and a Sony SRS-XB100, a device-specific prototype restored stereo after a server restart. The general option above uses the launch-time default instead of a saved device address. Hardware validation of the general option is pending.
+
+In one paired playback test, seven of eight tones met the microphone quality checks at all three levels. The laptop microphone measured relative changes of +18.76, +17.18 and +7.79 dB. Digital changes on those tones were +18.00, +16.53 and +7.53 dB. A microphone startup overload ended within 0.25 seconds and was excluded during warm-up. These are relative changes for that setup, not calibrated sound pressure levels or perceived loudness.
+
+The digital path from OneVolume input to the Bluetooth monitor measured 32 ms across ten markers. The median delays to the laptop mic were 283.52 ms from the direct output monitor and 325.35 ms from OneVolume input on separate runs. The difference includes variations in Bluetooth buffering and capture timing.
+
 ## Development
 
 ```sh
+python3 -B test_bluetooth.py
 python3 -B -m unittest discover -s src/backend/pipewire
 cargo test --locked --release
 cargo build --locked --release

@@ -485,6 +485,7 @@ impl AudioProcessor {
                 let mut now = 0.0_f32;
                 let mut recent = 0.0;
                 let mut slope = 0.0_f32;
+                let mut both = 0.0;
                 let mut curvature = 0.0_f32;
                 let mut last = [0.0; 2];
                 let mut diff = [0.0; 2];
@@ -493,6 +494,7 @@ impl AudioProcessor {
                 for j in i..i+120 {
                     let [a,b] = if j<n { dry[j] } else { preview[j-n] };
                     if j >= i+24 {
+                        both += a*a + b*b;
                         for (k, sample) in [a,b].iter().enumerate() {
                             let delta = sample - last[k];
                             if j >= i+26 {
@@ -512,13 +514,15 @@ impl AudioProcessor {
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let varied = self.opening.variable_frames > 0 && curvature > 0.024 * slope;
-                let bass = slope < 0.0005 * next_sum;
-                if (sustained && !varied) || (bass && next_peak > 0.1) {
+                let broad = curvature * both > 3.0 * slope * slope;
+                let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope;
+                let bass = slope < 0.00025 * both;
+                if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)
+                    || (next_sum > 0.008 * 96.0 && next_peak*next_peak*96.0 < 2.7*next_sum) {
                     self.opening.hold = 240;
                 }
                 self.opening.hold = self.opening.hold.saturating_sub(end-i);
-                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 {
+                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 && (!sustained || varied) {
                     if varied && self.opening.remaining > 0 && next_sum > 0.0001*96.0 {
                         weight.max(((0.39-top)/0.03).clamp(0.0,1.0)
                             .min(((0.05-energy/120.0)/0.009).clamp(0.0,1.0))

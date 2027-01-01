@@ -21,7 +21,7 @@ struct Opening {
     loud: usize,
     left: usize,
     trough: usize,
-    started: bool,
+    qualified: usize,
     mix: f32,
     modulation: usize,
     history: usize,
@@ -40,7 +40,7 @@ impl Opening {
             self.loud = (self.loud + n).min(8640);
             self.left = if self.loud >= 8640 { 7680 } else { 0 };
             self.trough = 0;
-            self.started = false;
+            self.qualified = 0;
             self.modulation = 0;
             return 0.0;
         }
@@ -77,10 +77,10 @@ impl Opening {
             self.sum = 0.0;
         }
         if !soft && (self.trough >= 144 || self.modulation == 0) {
-            if self.started || self.trough >= 144 { self.left = 0; }
+            if self.qualified >= 96 || self.trough >= 144 { self.left = 0; }
             return 0.0;
         }
-        self.started = true;
+        self.qualified += n;
         if raw_peak < 0.065 {
             self.trough += n;
         } else {

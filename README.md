@@ -1,76 +1,152 @@
-# OneVolume 1.0.1
+# OneVolume for Linux
 
-OneVolume adjusts stereo playback levels for selected Linux browsers and video players. Start it from the applications menu, then play media. Use the switch to compare levels. Close the window to exit. Keep your usual speakers or headphones selected as the system output.
+OneVolume helps keep dialogue audible and loud scenes more comfortable. Open it, play a video in Firefox or VLC, and use the on-screen button to hear the difference.
 
-**Source release for Linux.** Earlier AppImages, their SHA256SUMS file and the legacy Flatpak manifest belong to older builds. Use the Python launcher for 1.0.1.
+**Already installed?** Search for **OneVolume** in your applications menu. You only need the terminal for installation and optional settings.
 
-## Install from source
+**First time here?** [Download OneVolume 1.0.1 for Linux](https://github.com/3v1l1/OneVolume/releases/download/v1.0.1/OneVolume-1.0.1-source-recovery.tar.gz) · [See the release notes](https://github.com/3v1l1/OneVolume/releases/tag/v1.0.1)
 
-Use a running Linux desktop with PipeWire, WirePlumber, GTK 4, Python 3.10+, a Rust toolchain supporting edition 2024 and the locked dependencies, Cargo, a C compiler, pkg-config, libclang, and development headers for GTK 4, PipeWire and SPA. The commands pw-dump, pw-metadata and wpctl must be available. The initial Cargo build may need network access. No model download is required.
+This version comes as source code. Your computer builds the app during installation. Allow several minutes and keep your internet connection on. There is no AppImage or `install.sh` for 1.0.1. If you prefer a double-click installer, skip these steps for now.
 
-Close any existing OneVolume window. In the extracted source directory run as your regular desktop user
+## 1. Get your computer ready
+
+You need a Linux desktop using PipeWire and WirePlumber for sound. Open **Terminal** from the applications menu. Copy each command into Terminal with **Ctrl+Shift+V**, then press **Enter**.
+
+Choose **only your Linux version** below. The commands install the tools needed to build OneVolume. If asked for your password, type it and press Enter. Nothing may appear as you type. Review the proposed changes before accepting. If the system proposes removing your current sound software, cancel and ask for help.
+
+<details>
+<summary>Ubuntu 24.04, Zorin OS based on Ubuntu 24.04, or Debian 13</summary>
+
+```sh
+sudo apt update &&
+sudo apt install build-essential pkg-config libclang-dev libgtk-4-dev libpipewire-0.3-dev libspa-0.2-dev python3 pipewire-bin wireplumber desktop-file-utils curl
+```
+
+</details>
+
+<details>
+<summary>openSUSE Tumbleweed</summary>
+
+```sh
+sudo zypper install gcc gcc-c++ make pkg-config clang clang-devel 'pkgconfig(gtk4)' 'pkgconfig(libpipewire-0.3)' python3 pipewire-tools wireplumber desktop-file-utils curl
+```
+
+</details>
+
+<details>
+<summary>Fedora Workstation</summary>
+
+```sh
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config clang-devel gtk4-devel pipewire-devel python3 pipewire-utils wireplumber desktop-file-utils curl
+```
+
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+This command also updates your system. Follow your usual Arch upgrade precautions.
+
+```sh
+sudo pacman -Syu --needed base-devel clang gtk4 pipewire wireplumber python desktop-file-utils curl
+```
+
+</details>
+
+**Install Rust** if you don't already have a current Rust toolchain. Rust is the software that builds OneVolume. Follow the [official Rust installation instructions](https://rust-lang.org/tools/install/) for Linux, choose the default installation and reopen Terminal. If you already use rustup, you can update with `rustup update stable`.
+
+Check that your terminal can find the tools and connect to your sound system.
+
+```sh
+rustc --version && cargo --version && wpctl status
+```
+
+You should see two version numbers and a list of audio devices. If a command fails, stop here and see [Troubleshooting](#troubleshooting).
+
+## 2. Extract the download
+
+1. Open **Files → Downloads**.
+2. Right-click **OneVolume-1.0.1-source-recovery.tar.gz** and choose **Extract Here** or **Extract**.
+3. Open the extracted folder. If you see another folder inside, open it until you see **onevolume.py** and **Cargo.toml** together.
+4. Right-click an empty space in that folder and choose **Open in Terminal**. If that option is missing, open Terminal, type `cd ` with a space after it, drag the folder into Terminal and press Enter.
+
+## 3. Install OneVolume
+
+Close any open OneVolume window. This replaces an earlier OneVolume installation for your account. Run the following command **without sudo**.
 
 ```sh
 python3 onevolume.py --install
-~/.local/bin/onevolume-beta
 ```
 
-The launcher keeps the previous installation paths for upgrades. It sets the live routing environment. Running the raw Cargo binary alone leaves routing inactive. Installation builds locally, tests the default configuration and installs a menu entry named OneVolume. The existing beta installation is replaced on upgrade. Back it up first if you want to retain it.
+Leave Terminal open while the app builds. It can stay on the same line for several minutes. When you see **Installed OneVolume in the applications menu**, installation is complete. You can close Terminal.
 
-## Report and remove
+## 4. Play a video
 
-After closing the window, use either command as needed
+1. Choose your normal speakers or headphones in **Settings → Sound**. Leave **OneVolume Input** alone.
+2. Start at a low, comfortable volume. Open **OneVolume** from your applications menu.
+3. Play a video in **Firefox** or **VLC**. Look for **Active** and the name of the app.
+4. Click **Disable OneVolume** to compare the original sound. Click **Enable OneVolume** to turn levelling back on.
+
+Keep the window open while listening. Close it to stop OneVolume and return to normal playback.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| “can't open file … onevolume.py” | Repeat step 2. Open Terminal inside the folder containing that file. |
+| “command not found” or Rust edition errors | Check step 1, update Rust and reopen Terminal. |
+| `wpctl status` fails | Check that ordinary desktop sound works. Run the command from your desktop account without sudo. |
+| Installation stopped | Look for the first error. If a build log was created, open `~/.local/state/onevolume-beta/build.log`. |
+| No menu icon | Run `~/.local/bin/onevolume-beta` in Terminal. The old filename is kept for upgrades. It launches 1.0.1 after installation. |
+| Waiting for stereo output | Pick your physical output in Sound settings. For Bluetooth, select **High Fidelity Playback (A2DP)** if available. Pause calls first. |
+| Video plays but OneVolume stays inactive | Try Firefox or VLC with a stereo video. A tab using the microphone can make the whole browser bypass OneVolume. |
+| Sound stopped | Close OneVolume, select your speakers again, then resume or reopen the player. |
+
+If you're still stuck, [open an issue](https://github.com/3v1l1/OneVolume/issues/new) with your Linux version, the app you were playing and the exact error. Remove personal paths and private details before sharing logs.
+
+## Remove OneVolume
+
+Close the window, open Terminal and run
 
 ```sh
-~/.local/bin/onevolume-beta --report
 ~/.local/bin/onevolume-beta --uninstall
 ```
 
-Uninstall keeps session reports in the XDG state directory, normally ~/.local/state/onevolume-beta. Logs can contain application names and local paths. Review before sharing.
+This removes the app and its menu entry. It leaves the session reports and separately installed build tools on your computer.
 
-## What changed in 1.0.1
+<details>
+<summary>Browsers, calls and optional Bluetooth recovery</summary>
 
-The Zorin OS test build passed 70 Python and 82 Rust tests with one Rust test ignored. A clean local clone installed in a temporary home, routed Flatpak VLC through OneVolume and returned it to direct stereo on exit.
+OneVolume recognizes Firefox, Brave, Chromium, Google Chrome, VLC, GNOME Videos, Showtime and mpv when their audio streams identify themselves correctly. Multiple processed streams share one volume adjustment.
 
-Before the latest recovery adjustment, on 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material.
+Microphone use can exclude an entire browser. Listen-only calls and notifications can still sound like ordinary media to OneVolume. For a call, close OneVolume or restart it with browsers excluded for this session.
 
-### Dialogue after loud scenes
+```sh
+~/.local/bin/onevolume-beta --players-only
+```
 
-At 48 kHz, when at least 2.5 ms of additional stereo audio is already queued, OneVolume checks for a quiet opening after sustained loud audio. It briefly blends back toward the original signal before peak limiting. It falls back to normal processing when the preview is unavailable. This responds to signal levels and can also affect music.
-
-In offline replays of two voices at two levels, three gaps and three block sizes, all 36 openings stayed within 1 dB below input over the first 100 ms. Worst attenuation fell from 0.77 to 0.57 dB and median recovery to within 2 dB below input improved from 40 to 20 ms. In two synthetic sets used during development, 191 of 192 openings met the same 1 dB target. One missed by 0.011 dB. These results apply to the test clips. Actual movies, music and other voices may behave differently.
-
-- Positive gain is bounded using each block’s original level and peak. Entering bypass resets the processor. Quiet passages can temporarily recover up to 12 dB of attenuation towards unity, with a faster rise than the normal controller. Listen for pumping, abrupt changes and the opening syllables of speech. This rule applies to music too.
-- For calls without a microphone stream, close the app and run `~/.local/bin/onevolume-beta --players-only`. This session excludes all supported browsers including video tabs. Ordinary launches retain browser processing.
-- After worker exit 70 the launcher checks for a new PipeWire server for up to 15 seconds. It reopens only with a different server cookie, WirePlumber and a supported output. It allows at most three automatic relaunches per minute and preserves `--players-only`. It skips recovery after a reported disable or intentional close. A player may need separate recovery.
-- Queue reports count refills within 100 ms, later refills and a pending refill. The missing frame total counts the deficit on the first short pull of each episode. These counts cannot establish audibility or replace listening.
-
-## Scope and limitations
-
-- Previous engine tests used Zorin OS, PipeWire 1.0.5, WirePlumber 0.4.17, Brave, Flatpak VLC, built-in speakers and wired headphones. Firefox, Chrome and Chromium are also eligible. Real calls, other Bluetooth hardware and other browser configurations require separate testing.
-- A matching microphone capture can bypass the whole browser, including a muted track. Listen-only calls and notifications can look like media. Disable processing for calls if in doubt. Discord desktop is outside the allowlist.
-- Unsupported streams manually moved to OneVolume Input may be released. Avoid choosing that virtual input as the system default. Ambiguous outputs can cause the app to exit. Multiple processed streams share gain.
-- Quiet dialogue may start softly after loud audio. Sudden loud transitions, including after re-enabling or leaving bypass, may briefly sound louder than expected. The limiter targets sample peaks, with no true-peak guarantee.
-- If playback stops after an audio server restart, resume or reopen the player. If automatic recovery times out, reopen OneVolume. A watchdog exit also requires relaunch. Use the launcher rather than starting multiple raw binaries.
-- On the earlier build, the measured digital monitor delay was 42.67 ms. Device delay and acoustic output were not measured. An eight-hour silent test recorded zero dropped frames, one paused route sample and 160 short reads. Of these, 156 were near transitions, three clustered in two consecutive reports and one lacked context. Audible continuity was not tested.
-
-## Optional Bluetooth recovery
-
-For a Bluetooth speaker that returns in mono after a PipeWire restart, start OneVolume with the speaker already selected in stereo. Install `pactl` and `bluetoothctl` for this optional mode.
+**Optional Bluetooth recovery** requires `pactl` and `bluetoothctl`. Start with your speaker selected in stereo. Close any existing OneVolume window, then run
 
 ```sh
 ~/.local/bin/onevolume-beta --recover-bluetooth
 ```
 
-This opts in for one launch. After a server replacement, the launcher waits 15 seconds, checks twice one second apart, and attempts a single disconnect and A2DP reconnect only if the same Bluetooth device is still the default and is now mono. It skips detected capture, call and active playback streams. Keep playback paused while waiting. A reconnect interrupts the device and can change its available microphone profile. Avoid this option during calls. The checks cannot prevent a call starting during a reconnect. The launcher does not set the default output or force a device change on a normal launch.
+If the audio server restarts, pause playback while OneVolume checks the output. It may briefly disconnect and reconnect the same device once if it returns in mono. Avoid this mode during calls. It is off by default.
 
-### Tested speaker setup
+To read the most recent session summary after closing OneVolume, run `~/.local/bin/onevolume-beta --report`.
 
-On openSUSE Tumbleweed with PipeWire 1.6.12, WirePlumber 0.5.21, Firefox and a Sony SRS-XB100, a device-specific prototype restored stereo after a server restart. The general option above uses the launch-time default instead of a saved device address. Hardware validation of the general option is pending.
+</details>
 
-In one paired playback test, seven of eight tones met the microphone quality checks at all three levels. The laptop microphone measured relative changes of +18.76, +17.18 and +7.79 dB. Digital changes on those tones were +18.00, +16.53 and +7.53 dB. A microphone startup overload ended within 0.25 seconds and was excluded during warm-up. These are relative changes for that setup, not calibrated sound pressure levels or perceived loudness.
+<details>
+<summary>Testing, limitations and developer instructions</summary>
 
-The digital path from OneVolume input to the Bluetooth monitor measured 32 ms across ten markers. The median delays to the laptop mic were 283.52 ms from the direct output monitor and 325.35 ms from OneVolume input on separate runs. The difference includes variations in Bluetooth buffering and capture timing.
+The 1.0.1 build and installation checks passed on Ubuntu 24.04, Debian 13, Fedora, Arch Linux and openSUSE Tumbleweed. These checks run in containers. Real hardware varies.
+
+On openSUSE Tumbleweed with Firefox and a Sony SRS-XB100, the optional recovery mode restored stereo after a PipeWire restart. Stereo was observed after 25.9 seconds including the test wait. Firefox returned to direct stereo when OneVolume closed. This result covers one device and setup.
+
+In a separate test with that speaker, relative microphone measurements agreed with the digital level changes within 0.76 dB across three levels, using seven shared tones. This was an uncalibrated comparison. The 32 ms digital processing delay excludes Bluetooth and speaker delays.
+
+Quiet speech can still start softly after loud scenes. Sudden transitions can briefly sound louder than expected. The limiter controls sample peaks. Keep the listening volume comfortable.
 
 ## Development
 
@@ -100,3 +176,5 @@ Run `python3 verify_release.py --speech --room` to add the offline speech test a
 The offline comparison flags a median opening improvement under 3 dB, a regression over 0.5 dB in any opening, first 20 ms loud return RMS above −9 dBFS or a rise over 1 dB in return RMS or peak. These are experimental criteria for these local fixtures, which are not distributed with the source.
 
 The room test uses pactl, parec and pacat. Select internal speakers and the internal mic. Set a comfortable volume and keep it fixed. Type ROOM to consent. Use the speaker mute key when prompted and confirm the speakers are unmuted afterwards. Captures stay in memory. Reports include app names and measurements. The three 56-second runs use ten-second windows, with at least eight shared tones. Run `python3 test_acoustic.py` with NumPy installed for offline timing regressions. This tests relative changes at selected frequencies. It does not measure calibrated SPL or perceived loudness. Failure to establish a reliable microphone path leaves the acoustic result inconclusive.
+
+</details>

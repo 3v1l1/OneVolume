@@ -63,8 +63,13 @@ impl Opening {
             self.sum = 0.0;
         } else {
             self.history += n;
-        self.maximum = self.maximum.max(raw_peak);
-        self.sum += energy;
+            self.maximum = self.maximum.max(raw_peak);
+            self.sum += energy;
+        }
+        // High-crest onsets can provide evidence earlier than flatter ones.
+        if self.history >= 120 && self.sum > 0.001 * self.history as f32
+            && self.maximum * self.maximum * self.history as f32 > 5.0 * self.sum {
+            self.modulation = 960;
         }
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;

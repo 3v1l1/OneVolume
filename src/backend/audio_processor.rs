@@ -517,11 +517,12 @@ impl AudioProcessor {
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let broad = curvature * both > 2.0 * slope * slope;
+                let broad = curvature * both > 1.7 * slope * slope;
                 let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope
-                    && (next_sum < 0.009 * 96.0 || curvature * both > 4.5 * slope * slope);
-                if recent < 0.005 * (end-i) as f32 && next_sum > 0.020 * 96.0 && self.opening.variable_frames == 0 {
-                    self.opening.hold = 480;
+                    && (next_sum < 0.018 * 96.0 || curvature * both > 4.5 * slope * slope);
+                if (next_sum > 0.020 * 96.0 && slope < 0.006 * both)
+                    || (next_sum > 0.009 * 96.0 && !broad && slope > 0.012 * both) {
+                    self.opening.hold = 240;
                 }
                 let bass = slope < 0.00025 * both;
                 if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)
@@ -1316,6 +1317,42 @@ mod preview_tests {
                     let (base,limit) = levels(false);
                     assert!(rms <= base+1.0 && peak <= limit+1.0, "{hz} {db} {block}: {rms} {peak}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn steady_moderate_dip_keeps_its_contrast() {
+        let mut signal = tone(500, 1000.0, -10.0);
+        let start = signal.len();
+        signal.extend(tone(100, 1000.0, -26.0));
+        signal.extend(tone(100, 1000.0, -10.0));
+        for block in [128, 480, 512, 1024] {
+            let contrast = |preview| {
+                let out = play(&signal, block, preview);
+                AudioProcessor::rms_db(&out[start+4800..]) -
+                    AudioProcessor::rms_db(&out[start..start+4800])
+            };
+            assert!(contrast(true) >= contrast(false) - 0.5, "block {block}");
+        }
+    }
+
+    #[test]
+    fn moderate_returns_after_silence_keep_level() {
+        for level in [-19.0, -16.0, -13.0, -10.0] {
+            let mut signal = tone(400, 440.0, -10.0);
+            signal.extend([0.0; 14400]);
+            let start = signal.len();
+            signal.extend(tone(100, 440.0, level));
+            for block in [128, 480, 512, 1024] {
+                let measure = |preview| {
+                    let out = play(&signal, block, preview);
+                    let peak = out[start..start+2400].iter().map(|v| v.abs()).fold(0.0, f32::max);
+                    (AudioProcessor::rms_db(&out[start..start+960]), 20.0*peak.log10())
+                };
+                let (rms, peak) = measure(true);
+                let (base, limit) = measure(false);
+                assert!(rms <= base + 1.0 && peak <= limit + 1.0, "{block} {level}");
             }
         }
     }

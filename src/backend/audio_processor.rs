@@ -1015,6 +1015,8 @@ mod dialogue_curve_tests {
                 peak * (std::f32::consts::TAU * 1000.0 * i as f32 / 48000.0).sin()).collect();
             let mut r = l.clone();
             p.process_stereo(&mut l, &mut r);
+            assert!(l.iter().all(|s| s.is_finite()));
+            assert_eq!(l, r, "identical input channels should stay matched");
             energy += l.iter().map(|s| s * s).sum::<f32>();
         }
         10.0 * (energy / samples as f32).log10()
@@ -1030,7 +1032,7 @@ mod dialogue_curve_tests {
                 loud = render(&mut p, block, -10.0, 4800);
                 dip = render(&mut p, block, -22.0, 4800);
             }
-            println!("block {block}: input contrast 12.0 dB, output {:.2} dB", loud - dip);
+            assert!(loud.is_finite() && dip.is_finite(), "both output levels must be finite");
             assert!(loud - dip >= 9.0, "block {block}: contrast {:.2}", loud - dip);
         }
     }

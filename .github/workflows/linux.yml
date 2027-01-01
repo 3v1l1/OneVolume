@@ -14,41 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  comparison:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - run: |
-          cd src/backend
-          python3 - <<'PYTHON'
-          from pathlib import Path
-          source=Path('audio_processor.rs').read_text()
-          def candidate(recover_band):
-              a=source.index('        // Temporarily cancel attenuation')
-              b=source.index('        let start = self.recovery_db',a)
-              change="""        // Limit the total recovered RMS to the source level while the
-                  // controller is cutting. Fade out before the loud-return zone.
-                  let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
-                      .min(((-14.0 - raw_input_db) / 4.0).clamp(0.0, 1.0));
-                  let band_loss = BAND_LOSS;
-                  let bound = |g: f32| {
-                      let cut = (-g).max(0.0);
-                      let extra = band_loss * (cut / 2.0).min(1.0);
-                      (cut + extra).min(12.0) * weight
-                  };
-          """
-              return source[:a]+change.replace('BAND_LOSS','(raw_input_db - input_db).clamp(0.0, 4.0)' if recover_band else '0.0_f32')+source[b:]
-          probe = '\n#[cfg(test)]\nmod experiment {\n    use super::AudioProcessor;\n\n    // 1 kHz stereo tone at an RMS level in dBFS; returns output RMS in dBFS.\n    fn render(p: &mut AudioProcessor, block: usize, db: f32, samples: usize) -> f32 {\n        let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);\n        let mut energy = 0.0;\n        for offset in (0..samples).step_by(block) {\n            let mut l: Vec<f32> = (offset..samples.min(offset + block)).map(|i|\n                peak * (std::f32::consts::TAU * 1000.0 * i as f32 / 48000.0).sin()).collect();\n            let mut r = l.clone();\n            p.process_stereo(&mut l, &mut r);\n            energy += l.iter().map(|s| s * s).sum::<f32>();\n        }\n        10.0 * (energy / samples as f32).log10()\n    }\n\n    #[test]\n    fn dips_inside_a_loud_passage_stay_quieter() {\n        for block in [128, 480, 512, 1024] {\n            let mut p = AudioProcessor::new(48000.0);\n            render(&mut p, block, -10.0, 96000);\n            let (mut loud, mut dip) = (0.0, 0.0);\n            for _ in 0..5 {\n                loud = render(&mut p, block, -10.0, 4800);\n                dip = render(&mut p, block, -22.0, 4800);\n            }\n            println!("block {block}: input contrast 12.0 dB, output {:.2} dB", loud - dip);\n\n        }\n    }\n\n    #[test]\n    fn quiet_speech_level_returns_promptly_after_loud() {\n        for block in [128, 480, 512, 1024] {\n            for level in [-36.0, -28.0] {\n                let mut p = AudioProcessor::new(48000.0);\n                render(&mut p, block, -10.0, 96000);\n                let out = render(&mut p, block, level, 4800);\n                println!("block {block}, {level} dB: first 100 ms {:+.2} dB", out - level);\n            }\n        }\n    }\n}\n'
-          for name, code in [('baseline',source),('curve_band',candidate(True))]:
-              Path(name+'.rs').write_text('mod multiband; mod audio_processor {\n'+code+probe+'\n}')
-          PYTHON
-          for variant in baseline curve_band; do
-            echo "Checking $variant"
-            rustc --edition=2024 -O --test "$variant.rs" -o compare
-            ./compare experiment:: --nocapture --test-threads=1
-          done
   distro:
     name: ${{ matrix.image }}
     runs-on: ubuntu-24.04

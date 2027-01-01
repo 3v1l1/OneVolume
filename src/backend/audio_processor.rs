@@ -22,7 +22,7 @@ struct Opening {
     left: usize,
     trough: usize,
     mix: f32,
-    started: bool,
+    modulation: usize,
 }
 
 impl Opening {
@@ -31,25 +31,30 @@ impl Opening {
             self.loud = (self.loud + n).min(8640);
             self.left = if self.loud >= 8640 { 7680 } else { 0 };
             self.trough = 0;
-            self.started = false;
+            self.modulation = 0;
             return 0.0;
         }
         if raw_peak < 0.001 {
             self.loud = 0;
             self.trough = 144;
+            self.modulation = 0;
             return 0.0;
         }
         self.loud = self.loud.saturating_sub(n * 4);
         if self.left == 0 { return 0.0; }
-        // Require a soft onset after a trough. Look ahead before starting
-        // the ramp so that a partial block cannot hide a returning peak.
-        if self.trough >= 144 && (peak > 0.11 || power > 0.005) {
-            self.left = 0;
-            return 0.0;
+        // Allow isolated syllable peaks only after a variable soft
+        // opening. A steady dip between loud passages should never
+        // qualify for the wider peak range on the returning edge.
+        let soft = peak < 0.11 && power < 0.005;
+        let varied = peak*peak > 2.8*power && peak > 0.065;
+        if soft && varied {
+            self.modulation = (self.modulation + n).min(240);
+        } else if !varied {
+            self.modulation = self.modulation.saturating_sub(n);
         }
-        if !self.started {
-            if peak > 0.11 || power > 0.005 { return 0.0; }
-            self.started = true;
+        if !soft && (self.trough >= 144 || self.modulation < 72) {
+            if self.trough >= 144 { self.left = 0; }
+            return 0.0;
         }
         if raw_peak < 0.065 {
             self.trough += n;

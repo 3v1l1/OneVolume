@@ -23,10 +23,18 @@ struct Opening {
     trough: usize,
     mix: f32,
     modulation: usize,
+    history: usize,
+    maximum: f32,
+    sum: f32,
 }
 
 impl Opening {
-    fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, n: usize) -> f32 {
+    fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, energy: f32, n: usize) -> f32 {
+        if power > 0.032 || raw_peak < 0.001 {
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
+        }
         if power > 0.032 {
             self.loud = (self.loud + n).min(8640);
             self.left = if self.loud >= 8640 { 7680 } else { 0 };
@@ -46,13 +54,21 @@ impl Opening {
         // opening. A steady dip between loud passages should never
         // qualify for the wider peak range on the returning edge.
         let soft = peak < 0.11 && power < 0.005;
-        let varied = peak*peak > 2.8*power && peak > 0.065;
-        if soft && varied {
-            self.modulation = (self.modulation + n).min(240);
-        } else if !varied {
-            self.modulation = self.modulation.saturating_sub(n);
+        self.modulation = self.modulation.saturating_sub(n);
+        self.history += n;
+        self.maximum = self.maximum.max(raw_peak);
+        self.sum += energy;
+        if self.history >= 240 {
+            let mean = self.sum / self.history as f32;
+            if mean > 0.001 && mean < 0.005 && self.maximum < 0.12
+                && self.maximum*self.maximum > 2.9*mean {
+                self.modulation = 960;
+            }
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
         }
-        if !soft && (self.trough >= 144 || self.modulation < 72) {
+        if !soft && (self.trough >= 144 || self.modulation == 0) {
             if self.trough >= 144 { self.left = 0; }
             return 0.0;
         }
@@ -458,14 +474,15 @@ impl AudioProcessor {
                 let mut energy = 0.0;
                 let mut top = 0.0_f32;
                 let mut now = 0.0_f32;
+                let mut recent = 0.0;
                 for j in i..i+120 {
                     let [a,b] = if j<n { dry[j] } else { preview[j-n] };
                     let v = a.abs().max(b.abs());
                     energy += v*v;
                     top = top.max(v);
-                    if j<end {now = top;}
+                    if j<end {now = top; recent = energy;}
                 }
-                let weight = self.opening.observe(energy/120.0,top,now,end-i);
+                let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
                 let target = if previous_gain_db < 0.0 { weight } else { 0.0 };
                 let step = (target-self.opening.mix)/(end-i) as f32;
                 for j in i..end {

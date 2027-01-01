@@ -15,8 +15,7 @@ fn main(){
     std::io::stdin().read_to_end(&mut b).unwrap();
     let mut left:Vec<f32>=b.chunks_exact(4).map(|x|f32::from_le_bytes(x.try_into().unwrap())).collect();
     let mut right=left.clone();
-    let mut ap=audio_processor::AudioProcessor::new(48000.0);
-    let mut p=ap;
+    let mut p=audio_processor::AudioProcessor::new(48000.0);
     for i in (0..left.len()).step_by(block) {
         let j=(i+block).min(left.len());
         let preview: Vec<[f32;2]> = left[j..].iter().take(120).map(|&v| [v,v]).collect();

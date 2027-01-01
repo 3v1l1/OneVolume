@@ -1001,3 +1001,37 @@ mod transition_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod dialogue_curve_tests {
+    use super::AudioProcessor;
+
+    // 1 kHz stereo tone at an RMS level in dBFS; returns output RMS in dBFS.
+    fn render(p: &mut AudioProcessor, block: usize, db: f32, samples: usize) -> f32 {
+        let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
+        let mut energy = 0.0;
+        for offset in (0..samples).step_by(block) {
+            let mut l: Vec<f32> = (offset..samples.min(offset + block)).map(|i|
+                peak * (std::f32::consts::TAU * 1000.0 * i as f32 / 48000.0).sin()).collect();
+            let mut r = l.clone();
+            p.process_stereo(&mut l, &mut r);
+            energy += l.iter().map(|s| s * s).sum::<f32>();
+        }
+        10.0 * (energy / samples as f32).log10()
+    }
+
+    #[test]
+    fn dips_inside_a_loud_passage_stay_quieter() {
+        for block in [128, 480, 512, 1024] {
+            let mut p = AudioProcessor::new(48000.0);
+            render(&mut p, block, -10.0, 96000);
+            let (mut loud, mut dip) = (0.0, 0.0);
+            for _ in 0..5 {
+                loud = render(&mut p, block, -10.0, 4800);
+                dip = render(&mut p, block, -22.0, 4800);
+            }
+            println!("block {block}: input contrast 12.0 dB, output {:.2} dB", loud - dip);
+            assert!(loud - dip >= 9.0, "block {block}: contrast {:.2}", loud - dip);
+        }
+    }
+}

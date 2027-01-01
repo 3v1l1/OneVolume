@@ -62,4 +62,5 @@ pub fn run() {
     });
 
     app.run();
+    crate::backend::pipewire::selective::shutdown();
 }

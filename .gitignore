@@ -17,3 +17,9 @@
 
 # Release artifacts
 *.AppImage
+
+__pycache__/
+*.pyc
+*.log
+*.before-*
+*.pre-*

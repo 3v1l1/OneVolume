@@ -1,11 +1,46 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc::Receiver};
+use std::{
+    cell::RefCell,
+    time::Instant,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc::Receiver,
+    },
+};
 
+use pipewire::link::Link;
 use pipewire::node::Node;
 use pipewire::stream::StreamRc;
 
 use crate::backend::events::UiCommand;
 
 pub type SharedRuntime = Rc<RefCell<Runtime>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LinkInfo {
+    pub output_node_id: u32,
+    pub output_port_id: u32,
+    pub input_node_id: u32,
+    pub input_port_id: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RoutingPorts {
+    pub app_node: Option<u32>,
+    pub app_fl: Option<u32>,
+    pub app_fr: Option<u32>,
+    pub input_node: Option<u32>,
+    pub input_fl: Option<u32>,
+    pub input_fr: Option<u32>,
+    pub output_node: Option<u32>,
+    pub output_fl: Option<u32>,
+    pub output_fr: Option<u32>,
+    pub alsa_node: Option<u32>,
+    pub alsa_fl: Option<u32>,
+    pub alsa_fr: Option<u32>,
+}
 
 /// A supported app's audio stream, tracked purely as data — no
 /// PipeWire types in here at all. This is what the UI (or diagnostics,
@@ -37,6 +72,7 @@ pub struct Runtime {
     /// calling `.disconnect()`/`.connect()` on this, not tearing down
     /// and rebuilding.
     capture_stream: Option<StreamRc>,
+    capture_stop_deadline: Option<Instant>,
 
     /// Set when capture stops (0 nodes actually running) — checked and
     /// cleared by the capture process() callback on its next buffer,
@@ -56,6 +92,19 @@ pub struct Runtime {
     /// only be taken once — matches the "capture starts exactly once"
     /// dedup already in place for the stream itself.
     command_receiver: Option<Receiver<UiCommand>>,
+
+    /// PipeWire links created by OneVolume. Keeping the proxies alive keeps
+    /// the client-created links alive for the lifetime of the runtime.
+    routing_links: Vec<Link>,
+    routing_ports: RoutingPorts,
+    observed_links: HashMap<u32, LinkInfo>,
+    pending_routing_links: HashSet<LinkInfo>,
+    pending_destroy_links: HashSet<u32>,
+    reconciling: HashSet<u32>,
+    audio_processor_loudness_telemetry: Option<Arc<AtomicU32>>,
+    audio_processor_gain_telemetry: Option<Arc<AtomicU32>>,
+    audio_processor_limiter_telemetry: Option<Arc<AtomicU32>>,
+    audio_processor_output_telemetry: Option<Arc<AtomicU32>>,
 }
 
 impl Runtime {
@@ -63,9 +112,20 @@ impl Runtime {
         Rc::new(RefCell::new(Self {
             leveled_nodes: HashMap::new(),
             capture_stream: None,
+            capture_stop_deadline: None,
             leveler_reset_requested: false,
             active_streams: HashMap::new(),
             command_receiver: Some(command_receiver),
+            routing_links: Vec::new(),
+            routing_ports: RoutingPorts::default(),
+            observed_links: HashMap::new(),
+            pending_routing_links: HashSet::new(),
+            pending_destroy_links: HashSet::new(),
+            reconciling: HashSet::new(),
+            audio_processor_loudness_telemetry: None,
+            audio_processor_gain_telemetry: None,
+            audio_processor_limiter_telemetry: None,
+            audio_processor_output_telemetry: None,
         }))
     }
 
@@ -92,6 +152,37 @@ impl Runtime {
     pub fn leveled_node_count(&self) -> usize {
         self.leveled_nodes.len()
     }
+
+    pub fn defer_capture_stop(&mut self) {
+        self.capture_stop_deadline =
+            Some(Instant::now() + std::time::Duration::from_secs(3));
+    }
+
+    pub fn cancel_deferred_capture_stop(&mut self) {
+        self.capture_stop_deadline = None;
+    }
+
+    pub fn take_expired_capture_stop(&mut self) -> bool {
+        if self.leveled_nodes.is_empty()
+            && self.capture_stop_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.capture_stop_deadline = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Every node id currently registered for leveling, regardless of
+    /// running state -- used to retry target.object redirection for
+    /// apps detected before onevolume-input's own node was discovered.
+    pub fn leveled_node_ids(&self) -> Vec<u32> {
+        self.leveled_nodes.keys().copied().collect()
+    }
+
+    /// Every node id currently registered for leveling, regardless of
+    /// running/state -- used to retry target.object redirection for
+    /// apps that were detected before onevolume-input's own node was
 
     /// Every node that's both registered for leveling AND currently
     /// in the "Running" state — i.e. the set of nodes that should
@@ -165,5 +256,163 @@ impl Runtime {
     /// to detect a real change vs. PipeWire re-notifying the same state.
     pub fn active_stream_state(&self, id: u32) -> Option<String> {
         self.active_streams.get(&id).map(|s| s.state.clone())
+    }
+    pub fn set_audio_processor_telemetry(
+        &mut self,
+        loudness: Arc<AtomicU32>,
+        gain: Arc<AtomicU32>,
+        limiter: Arc<AtomicU32>,
+        output: Arc<AtomicU32>,
+    ) {
+        self.audio_processor_loudness_telemetry = Some(loudness);
+        self.audio_processor_gain_telemetry = Some(gain);
+        self.audio_processor_limiter_telemetry = Some(limiter);
+        self.audio_processor_output_telemetry = Some(output);
+    }
+
+    pub fn audio_processor_loudness_db(&self) -> f32 {
+        self.audio_processor_loudness_telemetry
+            .as_ref()
+            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .unwrap_or(-100.0)
+    }
+
+    pub fn audio_processor_gain_db(&self) -> f32 {
+        self.audio_processor_gain_telemetry
+            .as_ref()
+            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .unwrap_or(0.0)
+    }
+
+    pub fn audio_processor_limiter_gain_db(&self) -> f32 {
+        self.audio_processor_limiter_telemetry
+            .as_ref()
+            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .unwrap_or(0.0)
+    }
+
+    pub fn audio_processor_output_db(&self) -> f32 {
+        self.audio_processor_output_telemetry
+            .as_ref()
+            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .unwrap_or(-100.0)
+    }
+
+    pub fn add_routing_link(&mut self, link: Link) {
+        self.routing_links.push(link);
+    }
+
+    pub fn set_routing_node(&mut self, kind: &str, node_id: u32) {
+        match kind {
+            "app" => self.routing_ports.app_node = Some(node_id),
+            "input" => self.routing_ports.input_node = Some(node_id),
+            "output" => self.routing_ports.output_node = Some(node_id),
+            "alsa" => self.routing_ports.alsa_node = Some(node_id),
+            _ => {}
+        }
+    }
+
+    pub fn set_routing_port(&mut self, kind: &str, node_id: u32, port_id: u32) {
+        match kind {
+            "app_fl" => {
+                self.routing_ports.app_node = Some(node_id);
+                self.routing_ports.app_fl = Some(port_id);
+            }
+            "app_fr" => {
+                self.routing_ports.app_node = Some(node_id);
+                self.routing_ports.app_fr = Some(port_id);
+            }
+            "input_fl" => {
+                self.routing_ports.input_node = Some(node_id);
+                self.routing_ports.input_fl = Some(port_id);
+            }
+            "input_fr" => {
+                self.routing_ports.input_node = Some(node_id);
+                self.routing_ports.input_fr = Some(port_id);
+            }
+            "output_fl" => {
+                self.routing_ports.output_node = Some(node_id);
+                self.routing_ports.output_fl = Some(port_id);
+            }
+            "output_fr" => {
+                self.routing_ports.output_node = Some(node_id);
+                self.routing_ports.output_fr = Some(port_id);
+            }
+            "alsa_fl" => {
+                self.routing_ports.alsa_node = Some(node_id);
+                self.routing_ports.alsa_fl = Some(port_id);
+            }
+            "alsa_fr" => {
+                self.routing_ports.alsa_node = Some(node_id);
+                self.routing_ports.alsa_fr = Some(port_id);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn clear_routing_ports(&mut self) {
+        self.routing_ports = RoutingPorts::default();
+    }
+
+    pub fn routing_ports(&self) -> RoutingPorts {
+        self.routing_ports
+    }
+
+    pub fn onevolume_input_node_id(&self) -> Option<u32> {
+        self.routing_ports.input_node
+    }
+
+    pub fn clear_onevolume_input(&mut self) {
+        self.routing_ports.input_node = None;
+        self.routing_ports.input_fl = None;
+        self.routing_ports.input_fr = None;
+    }
+
+    pub fn observe_link(&mut self, id: u32, info: LinkInfo) {
+        self.pending_routing_links.remove(&info);
+        self.observed_links.insert(id, info);
+    }
+
+    pub fn routing_link_exists_or_pending(&self, info: LinkInfo) -> bool {
+        self.observed_links
+            .values()
+            .any(|existing| *existing == info)
+            || self.pending_routing_links.contains(&info)
+    }
+
+    pub fn mark_routing_link_pending(&mut self, info: LinkInfo) {
+        self.pending_routing_links.insert(info);
+    }
+
+    pub fn destroy_link_pending(&self, id: u32) -> bool {
+        self.pending_destroy_links.contains(&id)
+    }
+
+    pub fn mark_destroy_link_pending(&mut self, id: u32) {
+        self.pending_destroy_links.insert(id);
+    }
+
+    pub fn clear_destroy_link_pending(&mut self, id: u32) {
+        self.pending_destroy_links.remove(&id);
+    }
+
+    pub fn remove_observed_link(&mut self, id: u32) -> Option<LinkInfo> {
+        self.observed_links.remove(&id)
+    }
+
+    pub fn links_for_output_node(&self, node_id: u32) -> Vec<(u32, LinkInfo)> {
+        self.observed_links
+            .iter()
+            .filter(|(_, info)| info.output_node_id == node_id)
+            .map(|(id, info)| (*id, *info))
+            .collect()
+    }
+
+    pub fn begin_reconcile(&mut self, node_id: u32) -> bool {
+        self.reconciling.insert(node_id)
+    }
+
+    pub fn end_reconcile(&mut self, node_id: u32) {
+        self.reconciling.remove(&node_id);
     }
 }

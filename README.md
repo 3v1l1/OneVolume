@@ -1,126 +1,77 @@
-# 🎬 OneVolume
+# OneVolume 1.0.1
 
-**Set the volume once.**
+OneVolume adjusts stereo playback levels for selected Linux browsers and video players. Start it from the applications menu, then play media. Use the switch to compare levels. Close the window to exit. Keep your usual speakers or headphones selected as the system output.
 
-OneVolume is a Linux audio leveler that dynamically adjusts the volume of supported applications to reduce sudden loudness changes while watching movies, videos, or other media.
+**Source release for Linux.** Earlier AppImages, their SHA256SUMS file and the legacy Flatpak manifest belong to older builds. Use the Python launcher for 1.0.1.
 
-## 🚀 Recommended: AppImage
+## Install from source
 
-The AppImage is the recommended way to run OneVolume.
+Use a running Linux desktop with PipeWire, WirePlumber, GTK 4, Python 3.10+, a Rust toolchain supporting edition 2024 and the locked dependencies, Cargo, a C compiler, pkg-config, libclang, and development headers for GTK 4, PipeWire and SPA. The commands pw-dump, pw-metadata and wpctl must be available. The initial Cargo build may need network access. No model download is required.
 
-OneVolume needs direct access to PipeWire audio streams so it can adjust the volume of individual applications.
+Close any existing OneVolume window. In the extracted source directory run as your regular desktop user
 
-The AppImage has been tested with:
+```sh
+python3 onevolume.py --install
+~/.local/bin/onevolume-beta
+```
 
-- VLC
-- Firefox
-- Brave
+The launcher keeps the previous installation paths for upgrades. It sets the live routing environment. Running the raw Cargo binary alone leaves routing inactive. Installation builds locally, tests the default configuration and installs a menu entry named OneVolume. The existing beta installation is replaced on upgrade. Back it up first if you want to retain it.
 
-### Download
+## Report and remove
 
-Download the latest AppImage from the GitHub Releases page.
+After closing the window, use either command as needed
 
-Make it executable:
+```sh
+~/.local/bin/onevolume-beta --report
+~/.local/bin/onevolume-beta --uninstall
+```
 
-```bash
-chmod +x OneVolume-x86_64.AppImage
+Uninstall keeps session reports in the XDG state directory, normally ~/.local/state/onevolume-beta. Logs can contain application names and local paths. Review before sharing.
 
-Run it:
+## What changed in 1.0.1
 
-./OneVolume-x86_64.AppImage
-Verify the download
+The Zorin OS test build passed 70 Python and 82 Rust tests with one Rust test ignored. A clean local clone installed in a temporary home, routed Flatpak VLC through OneVolume and returned it to direct stereo on exit.
 
-SHA-256 checksums are provided with each release.
+On 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material. Physical speaker levelling remains unverified.
 
-sha256sum -c SHA256SUMS
+- Positive gain is bounded using each block’s original level and peak. Entering bypass resets the processor. Quiet passages can temporarily recover up to 12 dB of attenuation towards unity, with a faster rise than the normal controller. Listen for pumping, abrupt changes and the opening syllables of speech. This rule applies to music too.
+- For calls without a microphone stream, close the app and run `~/.local/bin/onevolume-beta --players-only`. This session excludes all supported browsers including video tabs. Ordinary launches retain browser processing.
+- The launcher tries to reopen once after a worker exit with code 70, a reported PipeWire session change and a different server cookie with WirePlumber and an eligible hardware sink. It skips recovery after a reported disable or intentional close. A player may need separate recovery.
+- Queue reports count refills within 100 ms, later refills and a pending refill. The missing frame total counts the deficit on the first short pull of each episode. These counts cannot establish audibility or replace listening.
 
-For release authenticity, verify the signed Git tag when applicable.
+## Scope and limitations
 
-To verify: `gpg --import docs/gpg-public-key.asc` then `git tag -v v0.5.0-beta.1`.
+- Previous engine tests used Zorin OS, PipeWire 1.0.5, WirePlumber 0.4.17, Brave, Flatpak VLC, built-in speakers and wired headphones. Firefox, Chrome and Chromium are also eligible. Other distributions, Bluetooth, real calls and those additional browsers have not been qualified here.
+- A matching microphone capture can bypass the whole browser, including a muted track. Listen-only calls and notifications can look like media. Disable processing for calls if in doubt. Discord desktop is outside the allowlist.
+- Unsupported streams manually moved to OneVolume Input may be released. Avoid choosing that virtual input as the system default. Ambiguous outputs can cause the app to exit. Multiple processed streams share gain.
+- Quiet dialogue may start softly after loud audio. Sudden loud transitions, including after re-enabling or leaving bypass, may briefly sound louder than expected. The limiter targets sample peaks, with no true-peak guarantee.
+- Restarting the audio server may require reopening both the player and OneVolume. A watchdog exit also requires relaunch. Use the launcher rather than starting multiple raw binaries.
+- On the earlier build, the measured digital monitor delay was 42.67 ms. Device delay and acoustic output were not measured. An eight-hour silent test recorded zero dropped frames, one paused route sample and 160 short reads. Of these, 156 were near transitions, three clustered in two consecutive reports and one lacked context. Audible continuity was not tested.
 
-Key fingerprint: `02CE 0A43 1158 28F6 88E1 4DCB 6AE7 B5AC F7AE 61B1`
+## Development
 
-🔊 How it works
+```sh
+python3 -B -m unittest discover -s src/backend/pipewire
+cargo test --locked --release
+cargo build --locked --release
+```
 
-OneVolume monitors the system's audio output through PipeWire and calculates a target gain based on the detected loudness.
+The default feature is dual-probe. Legacy and experimental feature combinations are unqualified. This is a source distribution. Rust dependencies are resolved through Cargo.lock. GTK and PipeWire use system libraries. The project declares Apache-2.0 in Cargo.toml. See LICENSE. Review third-party notices separately before distributing binaries.
 
-The application then applies the calculated volume directly to the relevant PipeWire audio stream.
+## Local release verification
 
-This allows the leveler to respond continuously while media is playing.
+Close OneVolume and VLC and pause other playback. Use the same desktop session as your normal audio setup. Git, Flatpak VLC, a writable Downloads directory, and enough disk space for a clean build are required. Run from the extracted source directory
 
-🎯 Supported applications
+```sh
+python3 verify_release.py
+```
 
-OneVolume currently supports detection and volume control for:
+The check uses a temporary Git repository and clone, builds in a temporary home, checks the manifest, launches a silent VLC clip and verifies stereo routing before and after stopping the launcher. It removes the temporary install and leaves verification logs in your home directory. The check uses your live PipeWire session and normal Cargo cache. It does not upload or publish anything. This checks routing only. Listening checks and validation on other distributions are separate.
 
-- Firefox
-- Brave
-- Chromium
-- Google Chrome
-- Microsoft Edge
-- VLC
-- Discord
+## Optional local measurement
 
-Additional applications may work when they expose their audio streams through PipeWire in a compatible way.
+Run `python3 verify_release.py --speech --room` to add the offline speech test and the internal microphone comparison using the temporary executable. The checks use NumPy from ~/onevolume-model-lab/bin/python. Speech uses FFmpeg, the male.ogg and female.ogg fixtures in ~/onevolume-model-lab/test-audio and ~/Downloads/OneVolume-resume-check.wav. Set OV_COMPARE_ROOT to the absolute source directory of 1.0.0 to add matched comparisons. The reference files must match their recorded hashes.
 
-🧪 Flatpak
+The offline comparison flags a median opening improvement under 3 dB, a regression over 0.5 dB in any opening, first 20 ms loud return RMS above −9 dBFS or a rise over 1 dB in return RMS or peak. These are experimental criteria for these local fixtures, which are not distributed with the source.
 
-A Flatpak build is retained as experimental.
-
-Flatpak's sandboxing can restrict access to other applications' audio streams, which prevents reliable cross-application volume control in some environments.
-
-For the full OneVolume functionality, use the AppImage or native build.
-
-🔐 Privacy
-
-OneVolume processes audio levels locally on your computer.
-
-It does not upload your audio, microphone data, playback data, or application audio to a remote server.
-
-No account is required.
-
-🛡️ Security
-
-Please see SECURITY.md for reporting security vulnerabilities.
-
-Do not publicly disclose an undisclosed vulnerability before coordinating a fix.
-
-🏗️ Building from source
-
-Requirements:
-
-Rust
-Cargo
-GTK4 development libraries
-PipeWire development libraries
-
-Clone the repository:
-
-git clone git@github.com:3v1l1/OneVolume.git
-cd OneVolume
-
-Build:
-
-cargo build --release
-
-Run:
-
-./target/release/onevolume
-🧪 Development / testing
-
-Dry-run mode:
-
-ONEVOLUME_DRY_RUN=1 ./target/release/onevolume
-
-This calculates the leveler gain without modifying real application volume.
-
-📦 Project status
-
-OneVolume is currently in beta.
-
-The AppImage is the recommended distribution format for testing the current cross-application PipeWire volume-control functionality.
-
-Feedback, bug reports, and security reports are welcome.
-
-📄 License
-
-See the repository for license information.
+The room test uses pactl, parec and pacat. Select internal speakers and the internal mic. Set a comfortable volume and keep it fixed. Type ROOM to consent. Use the speaker mute key when prompted and confirm the speakers are unmuted afterwards. Captures stay in memory. Reports include app names and measurements. The three 56-second runs use ten-second windows, with at least eight shared tones. Run `python3 test_acoustic.py` with NumPy installed for offline timing regressions. This tests relative changes at selected frequencies. It does not measure calibrated SPL or perceived loudness. Failure to establish a reliable microphone path leaves the acoustic result inconclusive.

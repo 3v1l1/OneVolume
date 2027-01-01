@@ -16,6 +16,8 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
     // State
     // ============================================================
 
+    // User intent must never be overwritten by
+    // delayed backend telemetry.
     let enabled = Rc::new(Cell::new(true));
 
     // ============================================================
@@ -160,21 +162,23 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
     let service_for_button = service.clone();
     let enabled_for_button = enabled.clone();
     let status_for_button = status.clone();
+    let gain_for_button = gain.clone();
 
     enable_button.connect_clicked(move |button| {
         let new_enabled = !enabled_for_button.get();
 
         enabled_for_button.set(new_enabled);
         service_for_button.set_enabled(new_enabled);
+        gain_for_button.set_label("— dB");
 
         if new_enabled {
             button.set_label("Disable OneVolume");
             button.add_css_class("suggested-action");
-            status_for_button.set_label("🟢 Active — waiting for media");
+            status_for_button.set_label("🟡 Enabling OneVolume...");
         } else {
             button.set_label("Enable OneVolume");
             button.remove_css_class("suggested-action");
-            status_for_button.set_label("⏸️ Disabled — normal volume restored");
+            status_for_button.set_label("🟡 Disabling OneVolume...");
         }
     });
 
@@ -273,10 +277,11 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
     let status_for_timer = status.clone();
     let loudness_for_timer = loudness.clone();
     let gain_for_timer = gain.clone();
-    let enable_button_for_timer = enable_button.clone();
     let enabled_for_timer = enabled.clone();
     let loudness_bar_for_timer = loudness_bar.clone();
 
+    let mut previous_route = None;
+    let live_routes = std::env::var("ONEVOLUME_ROUTING").as_deref() == Ok("live");
     glib::timeout_add_local(Duration::from_millis(500), move || {
         for event in service.poll() {
             match event {
@@ -284,11 +289,17 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
                     diag_pipewire.set_label("✓ PipeWire Connected");
                 }
 
-                PipeWireEvent::StateUpdate(state) => {
+                PipeWireEvent::ControlStateUpdate(state) => {
                     // ------------------------------------------------
                     // Current application
                     // ------------------------------------------------
 
+                    let displayed = (state.current_app.clone(), state.active_stream_count, state.route_ready);
+                    if previous_route.as_ref() != Some(&displayed) {
+                        eprintln!("OV-ROUTE UI detected={:?} processing={} output_ready={}",
+                            state.current_app, state.active_stream_count, state.route_ready);
+                        previous_route = Some(displayed);
+                    }
                     match &state.current_app {
                         Some(app_name) => {
                             watching_for_timer.set_label(app_name);
@@ -305,37 +316,61 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
                     // Enable state
                     // ------------------------------------------------
 
-                    if state.enabled != enabled_for_timer.get() {
-                        enabled_for_timer.set(state.enabled);
+                    // Backend snapshots acknowledge
+                    // user intent; they cannot change it.
+                    let requested_enabled =
+                        enabled_for_timer.get();
 
-                        if state.enabled {
-                            enable_button_for_timer.set_label("Disable OneVolume");
-                            enable_button_for_timer.add_css_class("suggested-action");
-                        } else {
-                            enable_button_for_timer.set_label("Enable OneVolume");
-                            enable_button_for_timer.remove_css_class("suggested-action");
-                        }
-                    }
+                    let pending =
+                        state.enabled != requested_enabled;
 
                     // ------------------------------------------------
                     // Main status
                     // ------------------------------------------------
 
-                    if !state.enabled {
-                        status_for_timer.set_label("⏸️ Disabled — normal volume restored");
+                    if pending {
+                        status_for_timer.set_label(
+                            if requested_enabled {
+                                "🟡 Enabling OneVolume..."
+                            } else {
+                                "🟡 Disabling OneVolume..."
+                            }
+                        );
+                    } else if !requested_enabled {
+                        status_for_timer.set_label("⏸️ Disabled");
+                    } else if !state.worker_online {
+                        status_for_timer.set_label("🟡 Waiting for routing worker");
+                    } else if !live_routes {
+                        status_for_timer.set_label(if state.route_ready {
+                            "Audit • Output ready • Processing off"
+                        } else {
+                            "Audit • Output unverified • Processing off"
+                        });
+                    } else if !state.route_ready {
+                        status_for_timer.set_label("🟡 Waiting for stereo output");
                     } else if state.capture_running {
                         status_for_timer.set_label(&format!(
                             "🟢 Active — {} stream(s)",
                             state.active_stream_count
                         ));
                     } else {
-                        status_for_timer.set_label("🟡 Watching — nothing playing");
+                        if let Some(name) = &state.current_app {
+                            status_for_timer.set_label(&format!("🟡 {name} detected • Processing off"));
+                        } else {
+                            status_for_timer.set_label("Watching for supported media");
+                        }
                     }
 
                     // ------------------------------------------------
                     // Loudness
                     // ------------------------------------------------
 
+                    if !state.capture_running || !requested_enabled {
+                        loudness_for_timer.set_label("— dB");
+                        loudness_bar_for_timer.set_fraction(0.0);
+                        gain_for_timer.set_label("— dB");
+                        continue;
+                    }
                     loudness_for_timer.set_label(&format!("{:.1} dB", state.loudness_db));
 
                     // Map approximately:
@@ -349,7 +384,15 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
                     // Gain
                     // ------------------------------------------------
 
-                    gain_for_timer.set_label(&format!("{:+.1} dB", state.gain_db));
+                    if pending {
+                        gain_for_timer.set_label("— dB");
+                    } else if !requested_enabled {
+                        gain_for_timer.set_label("+0.0 dB");
+                    } else {
+                        gain_for_timer.set_label(
+                            &format!("{:+.1} dB", state.gain_db)
+                        );
+                    }
                 }
             }
         }

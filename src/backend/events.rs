@@ -4,6 +4,8 @@
 /// (Rc-based) can't safely do that directly.
 #[derive(Debug, Clone)]
 pub struct LiveState {
+    pub route_ready: bool,
+    pub worker_online: bool,
     pub capture_running: bool,
     /// Name of a currently-playing supported app, if any. `None` when
     /// nothing is actively "Running" (paused, or nothing open) even
@@ -21,6 +23,8 @@ pub struct LiveState {
 impl Default for LiveState {
     fn default() -> Self {
         Self {
+            route_ready: false,
+            worker_online: false,
             capture_running: false,
             current_app: None,
             active_stream_count: 0,
@@ -38,9 +42,8 @@ pub enum PipeWireEvent {
     /// "the process started".
     Connected,
 
-    /// Sent roughly once a second while the capture stream is active,
-    /// carrying a fresh snapshot for the UI to display.
-    StateUpdate(LiveState),
+    /// Authoritative status from the backend control timer.
+    ControlStateUpdate(LiveState),
 }
 
 /// The other direction: GTK thread → PipeWire thread. GTK can't touch

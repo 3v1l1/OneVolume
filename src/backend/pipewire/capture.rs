@@ -21,7 +21,7 @@ use libspa::utils::Direction;
 
 use super::runtime::SharedRuntime;
 use super::sidechain::SidechainFilter;
-use crate::backend::events::{LiveState, PipeWireEvent, UiCommand};
+use crate::backend::events::{PipeWireEvent, UiCommand};
 use crate::backend::leveler::{Leveler, LevelerConfig, db_to_linear, peak_dbfs};
 use crate::backend::peak_limiter::{PeakLimiter, PeakLimiterConfig};
 
@@ -320,9 +320,9 @@ pub fn start_global_capture(
                 };
             }
 
-            let detector_delta_db = raw_rms_db - last_loudness_db;
+            let _detector_delta_db = raw_rms_db - last_loudness_db;
 
-            let loudness_gain_db = if enabled {
+            let _loudness_gain_db = if enabled {
                 leveler.process(last_loudness_db, peak_db, dt)
             } else {
                 0.0
@@ -332,49 +332,29 @@ pub fn start_global_capture(
             // Feed the raw peak directly to the limiter so sudden blasts,
             // explosions, gunshots, and yelling can trigger protection
             // immediately without being delayed by the RMS leveler.
-            let peak_gain_db = if enabled {
+            let _peak_gain_db = if enabled {
                 peak_limiter.process(peak_db, dt)
             } else {
                 0.0
             };
 
             // Stage 1 and Stage 2 operate independently; their dB corrections add.
-            let gain_db = (loudness_gain_db + peak_gain_db).clamp(-30.0, 6.0);
+            let gain_db = runtime_for_closure.borrow().audio_processor_gain_db()
+                + runtime_for_closure
+                    .borrow()
+                    .audio_processor_limiter_gain_db();
 
             let running_nodes = runtime_for_closure.borrow().running_leveled_nodes();
 
             // UI/debug update once per second.
             if now.duration_since(last_debug_print).as_secs_f32() >= 1.0 {
                 println!(
-                    "🎧 Speaker meter: Raw RMS {:.1} dB | Filtered RMS {:.1} dB \
-                     | Δ {:.1} dB | Current Peak {:.1} dB \
-                     (session max {:.1} dB) | loudness gain {:+.1} dB | \
-                     peak gain {:+.1} dB | final {:+.1} dB | {} node(s) receiving it",
-                    raw_rms_db,
-                    last_loudness_db,
-                    detector_delta_db,
-                    peak_db,
-                    session_peak_db,
-                    loudness_gain_db,
-                    peak_gain_db,
-                    gain_db,
-                    running_nodes.len()
+                    "🎧 Speaker meter: {:.1} dB | Gain: {:+.1} dB",
+                    last_loudness_db, gain_db
                 );
 
                 last_debug_print = now;
 
-                let current_app = runtime_for_closure.borrow().current_running_app_name();
-
-                let state = LiveState {
-                    capture_running: true,
-                    current_app,
-                    active_stream_count: running_nodes.len(),
-                    loudness_db: last_loudness_db,
-                    gain_db,
-                    enabled,
-                };
-
-                let _ = sender.send(PipeWireEvent::StateUpdate(state));
             }
 
             // Apply volume roughly every 50ms.
@@ -396,9 +376,10 @@ pub fn start_global_capture(
                         running_nodes.len()
                     );
                 } else {
-                    for (_id, node) in &running_nodes {
-                        apply_volume(node, 2, multiplier);
-                    }
+                    // Sample-level DSP experiment:
+                    // Do not modify PipeWire node volume here.
+                    // The sample-level filter owns actual gain changes.
+                    let _ = multiplier;
                 }
             }
         })

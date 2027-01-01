@@ -48,8 +48,10 @@ jobs:
           case "$ID" in
             ubuntu|debian)
               export DEBIAN_FRONTEND=noninteractive
+              extra=()
+              if [[ "$ID" == ubuntu ]]; then extra=(xvfb xauth); fi
               apt-get update
-              apt-get install -y --no-install-recommends ca-certificates build-essential pkg-config libclang-dev libgtk-4-dev libpipewire-0.3-dev libspa-0.2-dev python3 python3-numpy desktop-file-utils pipewire-bin pipewire wireplumber dbus-daemon
+              apt-get install -y --no-install-recommends "${extra[@]}" ca-certificates build-essential pkg-config libclang-dev libgtk-4-dev libpipewire-0.3-dev libspa-0.2-dev python3 python3-numpy desktop-file-utils pipewire-bin pipewire wireplumber dbus-daemon
               ;;
             fedora)
               dnf -y install ca-certificates gcc gcc-c++ make pkgconf-pkg-config clang-devel gtk4-devel pipewire-devel python3 python3-numpy desktop-file-utils pipewire pipewire-utils wireplumber dbus-daemon
@@ -97,12 +99,18 @@ jobs:
           # in release mode with the lockfile before creating its manifest.
           RUSTFLAGS="-D warnings" python3 onevolume.py --install
           grep -E 'Ran [0-9]+ tests|test result:' "$log"
-          grep -q 'Ran 70 tests' "$log"
+          grep -q 'Ran 72 tests' "$log"
           grep -q '82 passed; 0 failed; 1 ignored' "$log"
           cmp target/release/onevolume "$HOME/.local/lib/onevolume-beta/onevolume"
           desktop-file-validate "$HOME/.local/share/applications/onevolume-beta.desktop"
           launcher="$HOME/.local/bin/onevolume-beta"
           "$launcher" --help
+          if command -v xvfb-run >/dev/null; then
+            kill "$wp" "$pw"
+            wait "$wp" || true
+            wait "$pw" || true
+            GSK_RENDERER=cairo GTK_A11Y=none timeout 120 xvfb-run -a python3 -u ci_restart.py
+          fi
           "$launcher" --uninstall
           test ! -e "$launcher"
           test ! -e "$HOME/.local/lib/onevolume-beta/onevolume"

@@ -317,15 +317,42 @@ class RecoveryPolicy(unittest.TestCase):
 
     def test_only_restart_after_server_change(self):
         message="OV-ROUTE PipeWire instance changed, dropping old route state"
-        for code,attempt,lines,retry in [(70,0,[message],True),(70,1,[message],False),
-                (70,0,[],False),(73,0,[message],False),(72,0,[message],False),
-                (70,0,["USER TOGGLE: enabled=false",message],False)]:
+        for code,lines,ready,retry in [(70,[message],True,True),(70,[],True,True),
+                (70,[message],False,False),(70,[],False,False),(0,[],True,False),
+                (73,[message],True,False),(72,[message],True,False),
+                (70,["USER TOGGLE: enabled=false",message],True,False)]:
             child=MagicMock(returncode=code)
             child.stdout.__iter__.return_value=iter(lines)
-            with patch.object(launcher.subprocess,'Popen',return_value=child), patch.object(launcher,'atomic'), patch.object(launcher,'say'), patch.object(launcher,'wait_for_server',return_value=True) as wait:
-                if retry:self.assertTrue(launcher.session(True,1,attempt))
-                else:self.assertRaises(RuntimeError,launcher.session,True,1,attempt)
-                self.assertEqual(wait.called,retry)
+            with patch.object(launcher.subprocess,'Popen',return_value=child), patch.object(launcher,'atomic'), patch.object(launcher,'say'), patch.object(launcher,'wait_for_server',return_value=ready) as wait:
+                if retry:self.assertTrue(launcher.session(True,1))
+                elif code:self.assertRaises(RuntimeError,launcher.session,True,1)
+                else:self.assertFalse(launcher.session(True,1))
+                self.assertEqual(wait.called,code==70 and len(lines)<2)
+
+    def test_server_outage(self):
+        core=lambda n:dict(type='PipeWire:Interface:Core',info=dict(cookie=n))
+        ready=[core(2),dict(info=dict(props={'application.name':'WirePlumber'})),
+               dict(info=dict(props={'media.class':'Audio/Sink','node.name':'alsa_output.pch'}))]
+        with patch.object(launcher.subprocess,'check_output',side_effect=[
+                launcher.json.dumps([core(1)]),OSError(),'[',launcher.json.dumps([core(2)]),
+                launcher.json.dumps(ready)]), patch.object(launcher.time,'sleep'):
+            self.assertFalse(launcher.wait_for_server(1))
+            self.assertTrue(launcher.wait_for_server(1))
+        with patch.object(launcher.time,'monotonic',side_effect=[0,16]):
+            self.assertFalse(launcher.wait_for_server(1))
+
+    def test_repeated_replacements(self):
+        with patch.object(launcher,'guard'), patch.object(launcher,'say'), patch.object(
+                launcher,'preflight',return_value=[]), patch.object(launcher,'cookie',
+                side_effect=range(1,10)), patch.object(launcher,'session',
+                side_effect=[True,True,False]) as run:
+            launcher.run(True)
+            self.assertEqual([c.args for c in run.call_args_list],[(True,1),(True,2),(True,3)])
+            run.side_effect=None
+            run.return_value=True
+            with self.assertRaisesRegex(RuntimeError,'keeps restarting'):
+                launcher.run(True)
+            self.assertEqual(run.call_count,7)
 
     def test_refill_report(self):
         stats=launcher.Stats()

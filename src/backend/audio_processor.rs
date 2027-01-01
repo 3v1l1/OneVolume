@@ -352,25 +352,20 @@ impl AudioProcessor {
             Self::RELEASE_SECONDS,
         );
 
-        // Keep the original recovery window. The band envelopes release
-        // over 150 ms and can still attenuate a soft opening after a cut.
-        // Recover only measured band loss while the slow rider is cutting.
-        // Fade the extra correction out before a louder or mixed block.
+        // The band envelopes can still attenuate quiet openings while
+        // releasing a loud passage. Keep the original taper and limit the
+        // *total* extra correction to 0.95 dB, including mixed blocks.
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
             .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
-        let quiet = ((-24.0 - raw_input_db) / 3.0).clamp(0.0, 1.0);
-        let soft_peak = ((0.12 - peak) / 0.02).clamp(0.0, 1.0);
-        let band_loss = (raw_input_db - input_db).clamp(0.0, 3.0) * quiet * soft_peak;
+        let band_loss = (raw_input_db - input_db).max(0.0);
         let bound = |g: f32| {
             let cut = (-g).max(0.0);
-            let restore = band_loss * (cut / 2.0).min(1.0);
             let original = cut.min(12.0) * weight;
-            // Near target, only return a fraction of the remaining cut.
-            // A short dip in loud material must keep its contrast.
-            let remaining = (cut - original).max(0.0);
-            let relief = (remaining * (2.0 * weight).min(1.0)).min(0.8)
+            let remaining = (cut - original).max(0.0)
                 * ((raw_input_db + 35.0) / 5.0).clamp(0.0, 1.0);
-            (original + restore * weight + relief).min(12.0)
+            let restore = band_loss * (cut / 2.0).min(1.0);
+            let extra = ((remaining + restore) * weight).min(0.95);
+            (original + extra).min(12.0)
         };
         let start = self.recovery_db.min(bound(previous_gain_db));
         self.recovery_db = if is_silent {

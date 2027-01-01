@@ -14,17 +14,10 @@ jobs:
           rustc --edition=2024 --test -O src/backend/probes.rs -o probes
           python3 -c 'import ast; print(next(ast.literal_eval(x.value) for x in ast.parse(open("dialogue_check.py").read()).body if isinstance(x,ast.Assign) and x.targets[0].id=="driver"))' > src/backend/driver.rs
           rustc --edition=2024 -C strip=symbols -O src/backend/driver.rs -o probe
-          sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y espeak
-          for voice in en+m3 en+f3 en+m1 en+f2; do
-            espeak -v "$voice" -w "$voice-1.wav" 'Wait a moment. Can you hear me clearly from the back of the room?'
-            espeak -v "$voice" -w "$voice-2.wav" 'After the storm ended, we walked quietly down the stairs.'
-          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: offline-probes
           path: |
             probe
-            *.wav
           retention-days: 1
       - run: ./probes

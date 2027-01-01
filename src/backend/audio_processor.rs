@@ -22,8 +22,6 @@ struct Opening {
     // Silence holds the 160 ms opening window. The last 20 ms fade out.
     loud: usize,
     remaining: usize,
-    low_frames: usize,
-    soft_frames: usize,
     mix: f32,
     variable_frames: usize,
     history: usize,
@@ -46,26 +44,20 @@ impl Opening {
         if power > 0.032 {
             self.loud = (self.loud + n).min(Self::ARM);
             self.remaining = if self.loud >= Self::ARM { Self::WINDOW } else { 0 };
-            self.low_frames = 0;
-            self.soft_frames = 0;
             self.variable_frames = 0;
             return 0.0;
         }
         if raw_peak < 0.001 {
             self.loud = 0;
-            self.low_frames = 144;
             self.variable_frames = 0;
             return 0.0;
         }
         self.loud = self.loud.saturating_sub(n * 4);
         if self.remaining == 0 { return 0.0; }
         self.remaining = self.remaining.saturating_sub(n);
-        // Allow isolated syllable peaks only after a variable soft
-        // opening. A steady dip between loud passages should never
-        // qualify for the wider peak range on the returning edge.
-        let soft = peak < 0.11 && power < 0.005;
-        self.variable_frames = self.variable_frames.saturating_sub(n);
-        if raw_peak >= 0.125 {
+        // Distinguish steady moderate dips from syllables by their
+        // envelope over 5 ms. Do not count a preceding loud tail.
+        if raw_peak > 0.30 {
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;
@@ -74,37 +66,22 @@ impl Opening {
             self.maximum = self.maximum.max(raw_peak);
             self.sum += energy;
         }
-        // High-crest onsets can provide evidence earlier than flatter ones.
-        if self.history >= 120 && self.sum > 0.00005 * self.history as f32
-            && self.maximum * self.maximum * self.history as f32 > 5.0 * self.sum {
-            self.variable_frames = 960;
-        }
+        self.variable_frames = self.variable_frames.saturating_sub(n);
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;
-            if mean > 0.00005 && mean < 0.005 && self.maximum < 0.11
-                && self.maximum*self.maximum > 2.9*mean {
+            if mean > 0.00003 && self.maximum*self.maximum > 3.2*mean {
                 self.variable_frames = 960;
             }
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;
         }
-        if !soft && (self.variable_frames == 0) {
-            if power > 0.016 { self.remaining = 0; }
-            return 0.0;
-        }
-        self.soft_frames += n;
-        if raw_peak < 0.065 {
-            self.low_frames += n;
-        } else {
-            self.low_frames = 0;
-        }
-        let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
-        let ceiling = ((0.26-peak)/0.025).clamp(0.0,1.0)
-            .min(((0.023-power)/0.005).clamp(0.0,1.0));
         let variation = if self.variable_frames == 0 {
             ((0.0024 - power) / 0.0007).clamp(0.0, 1.0)
         } else { 1.0 };
+        let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
+        let ceiling = ((0.26-peak)/0.025).clamp(0.0,1.0)
+            .min(((0.023-power)/0.005).clamp(0.0,1.0));
         gate * variation * ceiling * (self.remaining as f32 / 960.0).min(1.0)
     }
 }

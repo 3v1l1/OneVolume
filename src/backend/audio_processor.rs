@@ -359,7 +359,7 @@ impl AudioProcessor {
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
             .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
         let quiet = ((-24.0 - raw_input_db) / 3.0).clamp(0.0, 1.0);
-        let soft_peak = ((0.16 - peak) / 0.06).clamp(0.0, 1.0);
+        let soft_peak = ((0.10 - peak) / 0.04).clamp(0.0, 1.0);
         let band_loss = (raw_input_db - input_db).clamp(0.0, 3.0) * quiet * soft_peak;
         let bound = |g: f32| {
             let cut = (-g).max(0.0);
@@ -1061,5 +1061,27 @@ mod dialogue_curve_tests {
                     "block {block}, level {level}: {:+.2}", out - level);
             }
         }
+    }
+
+    #[test]
+    fn mixed_block_after_short_dip_limits_peak_and_rms_rise() {
+        // One leading frame places the return inside a 512-frame callback.
+        let mut samples = vec![0.0_f32];
+        for (db, frames) in [(-10.0_f32, 24000), (-36.0, 480), (-21.0, 4800)] {
+            let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
+            samples.extend((0..frames).map(|i|
+                peak * (std::f32::consts::TAU * i as f32 / 48.0).sin()));
+        }
+        let mut p = AudioProcessor::new(48000.0);
+        for block in samples.chunks_mut(512) {
+            let mut right = block.to_vec();
+            p.process_stereo(block, &mut right);
+        }
+        let tail = &samples[24481..];
+        let rms = AudioProcessor::rms_db(&tail[..960]);
+        let peak = 20.0 * tail[..2400].iter().map(|x| x.abs()).fold(0.0, f32::max).log10();
+        // Before recovery changes: -29.99 dBFS RMS and -20.90 dBFS peak.
+        assert!(rms.is_finite() && rms <= -28.99, "20 ms RMS {rms}");
+        assert!(peak.is_finite() && peak <= -19.90, "50 ms peak {peak}");
     }
 }

@@ -44,6 +44,18 @@ impl Queue {
         }
         self.peak=self.peak.max(self.frames.len());
     }
+    // Copy a short preview only when already buffered. Never delay
+    // playback or consume the next callback's samples to fill it.
+    fn preview(&self) -> Option<[[f32; 2]; 120]> {
+        if !self.primed || self.frames.len() < 120 { return None; }
+        let mut next = [[0.0; 2]; 120];
+        for (dst, frame) in next.iter_mut().zip(&self.frames) {
+            if frame.iter().any(|v| !v.is_finite() || v.abs() > 16.0) { return None; }
+            *dst = *frame;
+        }
+        Some(next)
+    }
+
     fn pull(&mut self,l:&mut [f32],r:&mut [f32]){
         let n=l.len();
         self.quantum=n;
@@ -122,10 +134,16 @@ fn rms(l:&[f32],r:&[f32])->f32{
     let power=|x:&[f32]| x.iter().map(|v|v*v).sum::<f32>()/x.len().max(1) as f32;
     10.0*power(l).max(power(r)).max(1e-18).log10()
 }
-fn process_enabled(p:&mut AudioProcessor,was_on:&mut bool,on:bool,l:&mut [f32],r:&mut [f32]) {
+fn process_enabled(p:&mut AudioProcessor,was_on:&mut bool,on:bool,l:&mut [f32],r:&mut [f32], queue: &Queue) {
     if *was_on && !on { *p=AudioProcessor::new(48000.0); }
     *was_on=on;
-    if on { p.process_stereo(l,r); }
+    if on {
+        if let Some(next) = queue.preview() {
+            p.process_preview(l,r,&next);
+        } else {
+            p.process_stereo(l,r);
+        }
+    }
 }
 
 impl PrototypeFilter {
@@ -173,7 +191,7 @@ impl PrototypeFilter {
                     loudness.store(rms(l,r).to_bits(),Ordering::Relaxed);
                     meter.observe(l,r);
                     let on=enabled.load(Ordering::Relaxed) && !super::selective::route_bypass();
-                    process_enabled(&mut processor,&mut was_on,on,l,r);
+                    process_enabled(&mut processor,&mut was_on,on,l,r,&reader.borrow());
                     gain.store(if on {processor.current_gain_db().to_bits()} else {0},Ordering::Relaxed);
                     limiter.store(if on {processor.limiter_gain_db().to_bits()} else {0},Ordering::Relaxed);
                     out_db.store(rms(l,r).to_bits(),Ordering::Relaxed);
@@ -225,23 +243,40 @@ mod tests{
         q.pull(&mut l,&mut r);q.pull(&mut l,&mut r);assert_eq!(q.short,1);
     }
     #[test] fn bypass_discards_held_boost(){
+        let empty = Queue::new();
         let mut p=AudioProcessor::new(48000.0);
         let mut was_on=false;
         for _ in 0..200 {
-            process_enabled(&mut p,&mut was_on,true,&mut [0.005;480],&mut [0.005;480]);
+            process_enabled(&mut p,&mut was_on,true,&mut [0.005;480],&mut [0.005;480],&empty);
         }
         assert!(p.current_gain_db()>10.0);
         let mut l=[0.2;480];
         let mut r=l;
-        process_enabled(&mut p,&mut was_on,false,&mut l,&mut r);
+        process_enabled(&mut p,&mut was_on,false,&mut l,&mut r,&empty);
         assert_eq!(l,[0.2;480]);
         assert_eq!(p.current_gain_db(),0.0);
         let mut a=l;
         let mut b=r;
         AudioProcessor::new(48000.0).process_stereo(&mut a,&mut b);
-        process_enabled(&mut p,&mut was_on,true,&mut l,&mut r);
+        process_enabled(&mut p,&mut was_on,true,&mut l,&mut r,&empty);
         assert_eq!((l,r),(a,b));
     }
+    #[test]
+    fn preview_preserves_queue_and_requires_complete_valid_audio() {
+        let mut q = Queue::new();
+        let frame = [0.25f32.to_le_bytes(), (-0.5f32).to_le_bytes()].concat();
+        q.push(&frame.repeat(240));
+        assert!(q.preview().is_none());
+        let (mut l, mut r) = ([0.0; 120], [0.0; 120]);
+        q.pull(&mut l, &mut r);
+        assert_eq!(q.preview().unwrap(), [[0.25, -0.5]; 120]);
+        assert_eq!(q.frames.len(), 120);
+        q.frames[0][1] = f32::NAN;
+        assert!(q.preview().is_none());
+        q.frames.pop_front();
+        assert!(q.preview().is_none());
+    }
+
     #[test] fn refill_accounting(){
         let mut q=Queue::new();
         q.push(&[0;40]);

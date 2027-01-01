@@ -5,12 +5,105 @@ pub struct AudioProcessor {
     sample_rate: f32,
     current_gain_db: f32,
     recovery_db: f32,
+    opening: Opening,
     target_gain_db: f32,
     limiter_gain_db: f32,
     detector_db: f32,
     pause_samples: usize,
     resume_left: usize,
     multiband: MultibandProcessor,
+}
+
+// At 48 kHz, analyse half-millisecond slices using at most 2.5 ms
+// already waiting in the queue. Preview frames are never consumed.
+#[derive(Debug, Clone, Copy, Default)]
+struct Opening {
+    // Frame counts at 48 kHz. Arm after 180 ms of loud audio.
+    // Silence holds the 160 ms opening window. The last 20 ms fade out.
+    loud: usize,
+    remaining: usize,
+    low_frames: usize,
+    soft_frames: usize,
+    mix: f32,
+    variable_frames: usize,
+    history: usize,
+    maximum: f32,
+    sum: f32,
+}
+
+impl Opening {
+    const ARM: usize = 180 * 48;
+    const WINDOW: usize = 160 * 48;
+
+    // Power and peak include the preview. raw_peak and energy cover
+    // only this slice so each input frame contributes to history once.
+    fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, energy: f32, n: usize) -> f32 {
+        if power > 0.032 || raw_peak < 0.001 {
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
+        }
+        if power > 0.032 {
+            self.loud = (self.loud + n).min(Self::ARM);
+            self.remaining = if self.loud >= Self::ARM { Self::WINDOW } else { 0 };
+            self.low_frames = 0;
+            self.soft_frames = 0;
+            self.variable_frames = 0;
+            return 0.0;
+        }
+        if raw_peak < 0.001 {
+            self.loud = 0;
+            self.low_frames = 144;
+            self.variable_frames = 0;
+            return 0.0;
+        }
+        self.loud = self.loud.saturating_sub(n * 4);
+        if self.remaining == 0 { return 0.0; }
+        self.remaining = self.remaining.saturating_sub(n);
+        // Allow isolated syllable peaks only after a variable soft
+        // opening. A steady dip between loud passages should never
+        // qualify for the wider peak range on the returning edge.
+        let soft = peak < 0.11 && power < 0.005;
+        self.variable_frames = self.variable_frames.saturating_sub(n);
+        if raw_peak >= 0.125 {
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
+        } else {
+            self.history += n;
+            self.maximum = self.maximum.max(raw_peak);
+            self.sum += energy;
+        }
+        // High-crest onsets can provide evidence earlier than flatter ones.
+        if self.history >= 120 && self.sum > 0.001 * self.history as f32
+            && self.maximum * self.maximum * self.history as f32 > 5.0 * self.sum {
+            self.variable_frames = 960;
+        }
+        if self.history >= 240 {
+            let mean = self.sum / self.history as f32;
+            if mean > 0.001 && mean < 0.005 && self.maximum < 0.11
+                && self.maximum*self.maximum > 2.9*mean {
+                self.variable_frames = 960;
+            }
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
+        }
+        if !soft && (self.low_frames >= 144 || self.variable_frames == 0) {
+            if self.soft_frames >= 96 || self.low_frames >= 144 { self.remaining = 0; }
+            return 0.0;
+        }
+        self.soft_frames += n;
+        if raw_peak < 0.065 {
+            self.low_frames += n;
+        } else {
+            self.low_frames = 0;
+        }
+        let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
+        let ceiling = ((0.26-peak)/0.025).clamp(0.0,1.0)
+            .min(((0.023-power)/0.005).clamp(0.0,1.0));
+        gate * ceiling * (self.remaining as f32 / 960.0).min(1.0)
+    }
 }
 
 impl AudioProcessor {
@@ -46,6 +139,7 @@ impl AudioProcessor {
             sample_rate,
             current_gain_db: 0.0,
             recovery_db: 0.0,
+            opening: Opening::default(),
             target_gain_db: 0.0,
             limiter_gain_db: 0.0,
             detector_db: f32::NEG_INFINITY,
@@ -55,7 +149,11 @@ impl AudioProcessor {
     }
 
     pub fn current_gain_db(&self) -> f32 {
-        self.current_gain_db + self.recovery_db
+        let gain = self.current_gain_db + self.recovery_db;
+        let mix = self.opening.mix;
+        if mix == 0.0 { return gain; }
+        let scale = 10.0_f32.powf(gain / 20.0);
+        20.0 * (scale + mix * (1.0 - scale)).log10()
     }
 
     pub fn limiter_gain_db(&self) -> f32 {
@@ -200,7 +298,11 @@ impl AudioProcessor {
     }
 
     pub fn process_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.process_inner(left, right, true, false);
+        self.process_inner(left, right, true, false, &[]);
+    }
+
+    pub fn process_preview(&mut self, left: &mut [f32], right: &mut [f32], preview: &[[f32;2]]) {
+        self.process_inner(left, right, true, false, preview);
     }
 
     #[cfg(any(test, not(feature = "dual-probe")))]
@@ -212,7 +314,7 @@ impl AudioProcessor {
     #[cfg(any(test, not(feature = "dual-probe")))]
     pub(crate) fn process_trial(&mut self, left: &mut [f32], right: &mut [f32],
                                 falling: bool) -> f32 {
-        self.process_inner(left, right, true, falling)
+        self.process_inner(left, right, true, falling, &[])
     }
 
     // Float audio may legitimately exceed unity. Reject only invalid data
@@ -227,7 +329,7 @@ impl AudioProcessor {
     }
 
     fn process_inner(&mut self, left: &mut [f32], right: &mut [f32],
-                     trial: bool, falling: bool) -> f32 {
+                     trial: bool, falling: bool, preview: &[[f32;2]]) -> f32 {
         let n = left.len().min(right.len());
 
         if n == 0 {
@@ -276,6 +378,14 @@ impl AudioProcessor {
         let peak_budget = -6.0 - 20.0 * peak.max(1e-9).log10();
         let budget = (-18.0 - raw_input_db).min(peak_budget).max(0.0);
         self.current_gain_db = self.current_gain_db.min(budget);
+
+        let mut dry = [[0.0_f32; 2]; 2048];
+        let previewing = preview.len() >= 120 && n <= dry.len() && self.sample_rate == 48000.0;
+        if previewing {
+            for i in 0..n { dry[i] = [left[i],right[i]]; }
+        } else {
+            self.opening = Opening::default();
+        }
 
         // Adaptive stereo-linked frequency compression.
         self.multiband.process_stereo(left, right);
@@ -376,12 +486,46 @@ impl AudioProcessor {
         Self::apply_gain_ramp(
             left, right,
             previous_gain_db + if is_silent { self.recovery_db } else { start },
-            self.current_gain_db(),
+            self.current_gain_db + self.recovery_db,
         );
 
         // ------------------------------------------------------------
         // 4. Independent final peak limiter
         // ------------------------------------------------------------
+
+        // Crossfade both channels towards the dry input together.
+        // The controller keeps tracking normally and the final limiter
+        // sees the mixed samples. No buffer growth or extra waiting.
+        if previewing {
+            for i in (0..n).step_by(24) {
+                let end = (i+24).min(n);
+                let mut energy = 0.0;
+                let mut top = 0.0_f32;
+                let mut now = 0.0_f32;
+                let mut recent = 0.0;
+                let mut next_sum = 0.0;
+                let mut next_peak = 0.0_f32;
+                for j in i..i+120 {
+                    let [a,b] = if j<n { dry[j] } else { preview[j-n] };
+                    let v = a.abs().max(b.abs());
+                    if j >= i+24 { next_sum += v*v; next_peak = next_peak.max(v); }
+                    energy += v*v;
+                    top = top.max(v);
+                    if j<end {now = top; recent = energy;}
+                }
+                // Start fading before a sustained return reaches this slice.
+                let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
+                let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
+                let target = if previous_gain_db < 0.0 && !sustained { weight } else { 0.0 };
+                let step = (target-self.opening.mix)/(end-i) as f32;
+                for j in i..end {
+                    self.opening.mix += step;
+                    left[j] += self.opening.mix * (dry[j][0]-left[j]);
+                    right[j] += self.opening.mix * (dry[j][1]-right[j]);
+                }
+                self.opening.mix = target;
+            }
+        }
 
         self.apply_peak_limiter(
             left,
@@ -1082,6 +1226,78 @@ mod dialogue_curve_tests {
             let peak = 20.0 * tail[..2400].iter().map(|x| x.abs()).fold(0.0, f32::max).log10();
             assert!((rms - rms_ref).abs() <= 1.0, "{hz} Hz, 20 ms RMS {rms}");
             assert!((peak - peak_ref).abs() <= 1.0, "{hz} Hz, 50 ms peak {peak}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::AudioProcessor;
+
+    fn tone(ms: usize, hz: f32, db: f32) -> Vec<f32> {
+        let amp = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
+        (0..ms*48).map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin()).collect()
+    }
+
+    fn play(input: &[f32], block: usize, preview: bool) -> Vec<f32> {
+        let mut p = AudioProcessor::new(48000.0);
+        let mut out = input.to_vec();
+        for (i, chunk) in out.chunks_mut(block).enumerate() {
+            let mut right = chunk.to_vec();
+            let start = block*i + chunk.len();
+            if preview && input.len() >= start+120 {
+                let next: [[f32;2];120] = std::array::from_fn(|k| [input[start+k];2]);
+                p.process_preview(chunk, &mut right, &next);
+            } else {
+                p.process_stereo(chunk, &mut right);
+            }
+            assert_eq!(chunk, right.as_slice());
+            assert!(chunk.iter().all(|x| x.is_finite() && x.abs() <= 0.89127));
+        }
+        out
+    }
+
+    #[test]
+    fn restores_soft_opening_without_flattening_repeated_dips() {
+        let loud = tone(500, 440.0, -10.0);
+        let mut speech = loud.clone();
+        speech.extend(tone(150, 1000.0, -28.0));
+        let mut alternating = loud.clone();
+        for _ in 0..5 {
+            alternating.extend(tone(100, 1000.0, -22.0));
+            alternating.extend(tone(100, 1000.0, -10.0));
+        }
+        for block in [128,480,512,1024] {
+            let out = play(&speech,block,true);
+            let opening = AudioProcessor::rms_db(&out[loud.len()..loud.len()+4800]);
+            assert!((opening + 28.0).abs() <= 1.0, "{block} opening {opening}");
+            let out = play(&alternating,block,true);
+            for pair in out[loud.len()..].chunks_exact(9600) {
+                let contrast = AudioProcessor::rms_db(&pair[4800..]) - AudioProcessor::rms_db(&pair[..4800]);
+                assert!(contrast >= 9.0, "{block} contrast {contrast}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_dips_do_not_lift_a_return() {
+        for hz in [100.0,440.0,1000.0] {
+            for db in [-36.0,-25.0] {
+                let mut signal = tone(300,hz,-10.0);
+                signal.extend(tone(10,hz,db));
+                let pos = signal.len();
+                signal.extend(tone(100,hz,-21.0));
+                for block in [128,480,512,1024] {
+                    let levels = |preview| {
+                        let out = play(&signal,block,preview);
+                        let peak = out[pos..pos+2400].iter().map(|v| v.abs()).fold(0.0,f32::max);
+                        (AudioProcessor::rms_db(&out[pos..pos+960]),20.0*peak.log10())
+                    };
+                    let (rms,peak) = levels(true);
+                    let (base,limit) = levels(false);
+                    assert!(rms <= base+1.0 && peak <= limit+1.0, "{hz} {db} {block}: {rms} {peak}");
+                }
+            }
         }
     }
 }

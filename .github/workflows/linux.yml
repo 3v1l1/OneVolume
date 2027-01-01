@@ -100,7 +100,7 @@ jobs:
           RUSTFLAGS="-D warnings" python3 onevolume.py --install
           grep -E 'Ran [0-9]+ tests|test result:' "$log"
           grep -q 'Ran 72 tests' "$log"
-          grep -q '85 passed; 0 failed; 1 ignored' "$log"
+          grep -q '88 passed; 0 failed; 1 ignored' "$log"
           cmp target/release/onevolume "$HOME/.local/lib/onevolume-beta/onevolume"
           desktop-file-validate "$HOME/.local/share/applications/onevolume-beta.desktop"
           launcher="$HOME/.local/bin/onevolume-beta"

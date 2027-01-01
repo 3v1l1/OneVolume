@@ -15,9 +15,12 @@ fn main(){
     std::io::stdin().read_to_end(&mut b).unwrap();
     let mut left:Vec<f32>=b.chunks_exact(4).map(|x|f32::from_le_bytes(x.try_into().unwrap())).collect();
     let mut right=left.clone();
-    let mut ap=audio_processor::AudioProcessor::new(48000.0);
-    for (l,r) in left.chunks_mut(block).zip(right.chunks_mut(block)){
-        ap.process_stereo(l,r);
+    let mut p=audio_processor::AudioProcessor::new(48000.0);
+    for i in (0..left.len()).step_by(block) {
+        let j=(i+block).min(left.len());
+        let preview: Vec<[f32;2]> = left[j..].iter().take(120).map(|&v| [v,v]).collect();
+        let (l,r)=(&mut left[i..j],&mut right[i..j]);
+        p.process_preview(l,r,&preview);
     }
     let mut out=Vec::with_capacity(b.len());
     for x in left {out.extend_from_slice(&x.to_le_bytes());}
@@ -91,6 +94,7 @@ def main():
                 data=(prior_src/source.name).read_bytes()
                 if hashlib.sha256(data).hexdigest()!=h:sys.exit('Reference DSP differs from 1.0.0')
                 (d/source.name).write_bytes(data)
+            (d/'main.rs').write_text(driver.replace('p.process_preview(l,r,&preview);','p.process_stereo(l,r);'))
             sp.run(['rustc','--edition=2024','-O','-Awarnings','main.rs','-o','reference'],cwd=d,check=True)
         tone=decode(fixture)
         i=max(range(0,len(tone)-2*RATE+1,4800),key=lambda j:db(tone[j:j+2*RATE]))

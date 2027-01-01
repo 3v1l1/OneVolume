@@ -21,6 +21,7 @@ struct Opening {
     loud: usize,
     left: usize,
     trough: usize,
+    started: bool,
     mix: f32,
     modulation: usize,
     history: usize,
@@ -39,6 +40,7 @@ impl Opening {
             self.loud = (self.loud + n).min(8640);
             self.left = if self.loud >= 8640 { 7680 } else { 0 };
             self.trough = 0;
+            self.started = false;
             self.modulation = 0;
             return 0.0;
         }
@@ -55,12 +57,18 @@ impl Opening {
         // qualify for the wider peak range on the returning edge.
         let soft = peak < 0.11 && power < 0.005;
         self.modulation = self.modulation.saturating_sub(n);
-        self.history += n;
+        if raw_peak >= 0.11 {
+            self.history = 0;
+            self.maximum = 0.0;
+            self.sum = 0.0;
+        } else {
+            self.history += n;
         self.maximum = self.maximum.max(raw_peak);
         self.sum += energy;
+        }
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;
-            if mean > 0.001 && mean < 0.005 && self.maximum < 0.12
+            if mean > 0.001 && mean < 0.005
                 && self.maximum*self.maximum > 2.9*mean {
                 self.modulation = 960;
             }
@@ -69,9 +77,10 @@ impl Opening {
             self.sum = 0.0;
         }
         if !soft && (self.trough >= 144 || self.modulation == 0) {
-            if self.trough >= 144 { self.left = 0; }
+            if self.started || self.trough >= 144 { self.left = 0; }
             return 0.0;
         }
+        self.started = true;
         if raw_peak < 0.065 {
             self.trough += n;
         } else {

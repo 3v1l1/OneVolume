@@ -22,17 +22,19 @@ struct Opening {
     left: usize,
     trough: usize,
     mix: f32,
+    started: bool,
 }
 
 impl Opening {
-    fn observe(&mut self, power: f32, peak: f32, raw: f32, n: usize) -> f32 {
+    fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, n: usize) -> f32 {
         if power > 0.032 {
             self.loud = (self.loud + n).min(8640);
             self.left = if self.loud >= 8640 { 7680 } else { 0 };
             self.trough = 0;
+            self.started = false;
             return 0.0;
         }
-        if raw < 1e-6 {
+        if raw_peak < 0.001 {
             self.loud = 0;
             self.trough = 144;
             return 0.0;
@@ -41,13 +43,17 @@ impl Opening {
         if self.left == 0 { return 0.0; }
         // Require a soft onset after a trough. Look ahead before starting
         // the ramp so that a partial block cannot hide a returning peak.
-        if self.trough >= 144 && (peak > 0.112 || power > 0.0055) {
+        if self.trough >= 144 && (peak > 0.11 || power > 0.005) {
             self.left = 0;
             return 0.0;
         }
-        if peak < 0.065 {
+        if !self.started {
+            if peak > 0.11 || power > 0.005 { return 0.0; }
+            self.started = true;
+        }
+        if raw_peak < 0.065 {
             self.trough += n;
-        } else if power > 0.001 {
+        } else {
             self.trough = 0;
         }
         self.left = self.left.saturating_sub(n);
@@ -327,23 +333,10 @@ impl AudioProcessor {
         let budget = (-18.0 - raw_input_db).min(peak_budget).max(0.0);
         self.current_gain_db = self.current_gain_db.min(budget);
 
-        let mut slices = [(0.0_f32,0.0_f32); 342];
-        let previewing = preview.len() >= 120 && n <= 8192 && self.sample_rate == 48000.0;
+        let mut dry = [[0.0_f32; 2]; 2048];
+        let previewing = preview.len() >= 120 && n <= dry.len() && self.sample_rate == 48000.0;
         if previewing {
-            for (i,slot) in (0..n).step_by(24).zip(slices.iter_mut()) {
-                let count = (n-i).min(24);
-                let mut energy = 0.0;
-                let mut top = 0.0_f32;
-                for j in i..i+120 {
-                    let [a,b] = if j<n { [left[j],right[j]] } else { preview[j-n] };
-                    let v = a.abs().max(b.abs());
-                    energy += v*v;
-                    top = top.max(v);
-                }
-                let raw = left[i..i+count].iter().zip(&right[i..i+count])
-                    .map(|(a,b)| a*a+b*b).sum::<f32>();
-                *slot = (raw,self.opening.observe(energy/120.0,top,raw/(2*count) as f32,count));
-            }
+            for i in 0..n { dry[i] = [left[i],right[i]]; }
         } else {
             self.opening = Opening::default();
         }
@@ -455,15 +448,25 @@ impl AudioProcessor {
         // ------------------------------------------------------------
 
         if previewing {
-            for ((l,r),(raw,weight)) in left.chunks_mut(24).zip(right.chunks_mut(24)).zip(slices) {
-                let power = l.iter().zip(r.iter()).map(|(a,b)| a*a+b*b).sum::<f32>();
-                let correction = ((raw / power.max(1e-18)).sqrt() - 1.0).clamp(0.0, 2.98);
-                let target = if previous_gain_db < 0.0 { weight * correction } else { 0.0 };
-                let step = (target-self.opening.mix)/l.len() as f32;
-                for (a,b) in l.iter_mut().zip(r.iter_mut()) {
+            for i in (0..n).step_by(24) {
+                let end = (i+24).min(n);
+                let mut energy = 0.0;
+                let mut top = 0.0_f32;
+                let mut now = 0.0_f32;
+                for j in i..i+120 {
+                    let [a,b] = if j<n { dry[j] } else { preview[j-n] };
+                    let v = a.abs().max(b.abs());
+                    energy += v*v;
+                    top = top.max(v);
+                    if j<end {now = top;}
+                }
+                let weight = self.opening.observe(energy/120.0,top,now,end-i);
+                let target = if previous_gain_db < 0.0 { weight } else { 0.0 };
+                let step = (target-self.opening.mix)/(end-i) as f32;
+                for j in i..end {
                     self.opening.mix += step;
-                    *a *= 1.0+self.opening.mix;
-                    *b *= 1.0+self.opening.mix;
+                    left[j] += self.opening.mix * (dry[j][0]-left[j]);
+                    right[j] += self.opening.mix * (dry[j][1]-right[j]);
                 }
                 self.opening.mix = target;
             }

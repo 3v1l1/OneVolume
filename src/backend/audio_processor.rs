@@ -539,6 +539,10 @@ impl AudioProcessor {
                     || (next_sum > 0.009 * 96.0 && !broad && slope > 0.012 * both) {
                     self.opening.hold = 240;
                 }
+                // Hold through the zero crossings of a low, steady return.
+                if curvature < 0.009 * slope && next_peak > 0.06 {
+                    self.opening.hold = self.opening.hold.max(96);
+                }
                 let bass = slope < 0.00025 * both;
                 if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)
                     || (next_sum > 0.008 * 96.0 && !varied && next_peak*next_peak*96.0 < 2.7*next_sum) {

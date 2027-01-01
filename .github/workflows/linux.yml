@@ -21,3 +21,4 @@ jobs:
             probe
           retention-days: 1
       - run: ./probes
+

@@ -105,12 +105,12 @@ def main():
                 if sys.exc_info()[0]:
                     print(build.read_text(errors='replace')[-2000:])
         logs=build.read_text(errors='replace')
-        need('Ran 72 tests' in logs and '88 passed; 0 failed; 1 ignored' in logs,'Unexpected test totals. See build.log')
+        need('Ran 72 tests' in logs and '90 passed; 0 failed; 1 ignored' in logs,'Unexpected test totals. See build.log')
         cmd=h/'.local/bin/onevolume-beta';base=h/'.local/lib/onevolume-beta'
         paths=[cmd,base/'onevolume.py',base/'onevolume',h/'data/applications/onevolume-beta.desktop']
         need(json.loads((base/'installed.json').read_text())=={str(p):sha(p) for p in paths},'Manifest mismatch')
         need(sha(base/'onevolume')==sha(clone/'target/release/onevolume'),'Binary mismatch')
-        print('PASS 72 Python, 88 Rust, 1 ignored. Default release build installed in temporary home.',flush=True)
+        print('PASS 72 Python, 90 Rust, 1 ignored. Default release build installed in temporary home.',flush=True)
         try:
             if speech or room:
                 interpreter=home/'onevolume-model-lab/bin/python'

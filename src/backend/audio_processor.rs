@@ -517,12 +517,13 @@ impl AudioProcessor {
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let broad = curvature * both > 1.7 * slope * slope;
+                let broad = curvature * both > 2.0 * slope * slope;
                 let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope
                     && (next_sum < 0.018 * 96.0 || curvature * both > 4.5 * slope * slope);
-                if (next_sum > 0.020 * 96.0 && slope < 0.006 * both)
-                    || (next_sum > 0.009 * 96.0 && !broad && slope > 0.012 * both) {
-                    self.opening.hold = 240;
+                if (next_sum > 0.005 * 96.0 && slope < 0.006 * both && curvature < 0.016*slope)
+                    || (next_sum > 0.020 * 96.0 && slope < 0.006 * both)
+                    || (next_sum > 0.008 * 96.0 && curvature * both < 2.35 * slope * slope && slope > 0.012 * both) {
+                    self.opening.hold = 192;
                 }
                 let bass = slope < 0.00025 * both;
                 if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)

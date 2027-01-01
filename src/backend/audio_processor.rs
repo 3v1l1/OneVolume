@@ -20,36 +20,41 @@ pub struct AudioProcessor {
 struct Opening {
     loud: usize,
     left: usize,
-    soft: usize,
+    trough: usize,
     mix: f32,
 }
 
 impl Opening {
-    fn observe(&mut self, power: f32, peak: f32, n: usize) -> f32 {
-        // Require sustained high energy to arm. A repeating 100 ms dip
-        // cannot repeatedly open this window.
+    fn observe(&mut self, power: f32, peak: f32, raw: f32, n: usize) -> f32 {
         if power > 0.032 {
             self.loud = (self.loud + n).min(8640);
-            if self.loud >= 8640 {
-                self.left = 7680;
-                self.soft = 0;
-            }
-        } else if power > 1e-6 {
-            self.loud = self.loud.saturating_sub(n * 4);
-            self.left = self.left.saturating_sub(n);
-        }
-        // Withdraw before an attack, including one straddling a block.
-        let attack = power >= 0.023 || peak > 0.26;
-        let returning = self.soft >= 144 && power > 0.006 && peak * peak < 3.6 * power;
-        if attack || returning {
-            if self.soft > 0 { self.left = 0; }
-            self.soft = 0;
+            self.left = if self.loud >= 8640 { 7680 } else { 0 };
+            self.trough = 0;
             return 0.0;
         }
-        if self.left == 0 || power < 1e-6 { return 0.0; }
-        self.soft += n;
+        if raw < 1e-6 {
+            self.loud = 0;
+            self.trough = 144;
+            return 0.0;
+        }
+        self.loud = self.loud.saturating_sub(n * 4);
+        if self.left == 0 { return 0.0; }
+        // Require a soft onset after a trough. Look ahead before starting
+        // the ramp so that a partial block cannot hide a returning peak.
+        if self.trough >= 144 && (peak > 0.112 || power > 0.0055) {
+            self.left = 0;
+            return 0.0;
+        }
+        if peak < 0.065 {
+            self.trough += n;
+        } else if power > 0.001 {
+            self.trough = 0;
+        }
+        self.left = self.left.saturating_sub(n);
         let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
-        gate * (self.left as f32 / 960.0).min(1.0)
+        let ceiling = ((0.26-peak)/0.025).clamp(0.0,1.0)
+            .min(((0.023-power)/0.005).clamp(0.0,1.0));
+        gate * ceiling * (self.left as f32 / 960.0).min(1.0)
     }
 }
 
@@ -337,7 +342,7 @@ impl AudioProcessor {
                 }
                 let raw = left[i..i+count].iter().zip(&right[i..i+count])
                     .map(|(a,b)| a*a+b*b).sum::<f32>();
-                *slot = (raw,self.opening.observe(energy/120.0,top,count));
+                *slot = (raw,self.opening.observe(energy/120.0,top,raw/(2*count) as f32,count));
             }
         } else {
             self.opening = Opening::default();

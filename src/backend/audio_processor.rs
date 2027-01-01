@@ -25,6 +25,7 @@ struct Opening {
     mix: f32,
     variable_frames: usize,
     hold: usize,
+    spectral: [f32; 3],
     history: usize,
     maximum: f32,
     sum: f32,
@@ -494,13 +495,13 @@ impl AudioProcessor {
                 let mut diff = [0.0; 2];
                 let mut next_sum = 0.0;
                 let mut next_peak = 0.0_f32;
-                for j in i..i+120 {
+                for j in i..end+120 {
                     let [a,b] = if j<n { dry[j] } else { preview[j-n] };
-                    if j >= i+24 {
+                    if j >= end+24 {
                         both += a*a + b*b;
                         for (k, sample) in [a,b].iter().enumerate() {
                             let delta = sample - last[k];
-                            if j >= i+26 {
+                            if j >= end+26 {
                                 slope += delta * delta;
                                 curvature += (delta - diff[k]).powi(2);
                             }
@@ -509,21 +510,34 @@ impl AudioProcessor {
                         }
                     }
                     let v = a.abs().max(b.abs());
-                    if j >= i+24 { next_sum += v*v; next_peak = next_peak.max(v); }
-                    energy += v*v;
-                    top = top.max(v);
+                    if j >= end+24 { next_sum += v*v; next_peak = next_peak.max(v); }
+                    if j < i+120 { energy += v*v; top = top.max(v); }
                     if j<end {now = top; recent = energy;}
                 }
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
-                let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let broad = curvature * both > 2.0 * slope * slope;
+                let mut weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
+                // The last 2 ms of preview describe a returning attack.
+                // Compare energy with first and second differences on
+                // both channels. Ratios are independent of volume.
+                let [power_avg, slope_avg, curvature_avg] = &mut self.opening.spectral;
+                *power_avg += 0.2 * (both - *power_avg);
+                *slope_avg += 0.2 * (slope - *slope_avg);
+                *curvature_avg += 0.2 * (curvature - *curvature_avg);
+                // Keep steady dips distinct even when the preceding
+                // transition is still in the envelope history.
+                if curvature * both < 1.6 * slope * slope && next_peak > 0.062 {
+                    weight = 0.0;
+                }
+                let tonal = (*power_avg > 0.005 * 192.0 && *slope_avg > 0.019 * *power_avg
+                    && *curvature_avg < 0.074 * *slope_avg && next_sum > 0.004 * 96.0)
+                    || (next_sum > 0.005 * 96.0 && slope > 0.021 * both && curvature < 0.073 * slope);
+                let broad = curvature * both > 1.7 * slope * slope;
                 let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope
                     && (next_sum < 0.018 * 96.0 || curvature * both > 4.5 * slope * slope);
-                if (next_sum > 0.005 * 96.0 && slope < 0.006 * both && curvature < 0.016*slope)
-                    || (next_sum > 0.020 * 96.0 && slope < 0.006 * both)
-                    || (next_sum > 0.008 * 96.0 && curvature * both < 2.35 * slope * slope && slope > 0.012 * both) {
-                    self.opening.hold = 192;
+                if (next_sum > 0.020 * 96.0 && slope < 0.006 * both)
+                    || (next_sum > 0.009 * 96.0 && !broad && slope > 0.012 * both) {
+                    self.opening.hold = 240;
                 }
                 let bass = slope < 0.00025 * both;
                 if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)
@@ -531,7 +545,7 @@ impl AudioProcessor {
                     self.opening.hold = self.opening.hold.max(165);
                 }
                 self.opening.hold = self.opening.hold.saturating_sub(end-i);
-                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 && (!sustained || varied) && (next_sum < 0.006*96.0 || varied) {
+                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 && !tonal && (!sustained || varied) && (next_sum < 0.006*96.0 || varied) {
                     if varied && self.opening.remaining > 0 && next_sum > 0.0001*96.0 {
                         weight.max(((0.39-top)/0.03).clamp(0.0,1.0)
                             .min(((0.05-energy/120.0)/0.009).clamp(0.0,1.0))

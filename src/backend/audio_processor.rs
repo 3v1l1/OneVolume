@@ -489,15 +489,21 @@ impl AudioProcessor {
                 let mut top = 0.0_f32;
                 let mut now = 0.0_f32;
                 let mut recent = 0.0;
+                let mut next_sum = 0.0;
+                let mut next_peak = 0.0_f32;
                 for j in i..i+120 {
                     let [a,b] = if j<n { dry[j] } else { preview[j-n] };
                     let v = a.abs().max(b.abs());
+                    if j >= i+24 { next_sum += v*v; next_peak = next_peak.max(v); }
                     energy += v*v;
                     top = top.max(v);
                     if j<end {now = top; recent = energy;}
                 }
+                // Start fading before a sustained return reaches this slice.
+                let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
+                if sustained { self.opening.modulation = 0; }
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let target = if previous_gain_db < 0.0 { weight } else { 0.0 };
+                let target = if previous_gain_db < 0.0 && !sustained { weight } else { 0.0 };
                 let step = (target-self.opening.mix)/(end-i) as f32;
                 for j in i..end {
                     self.opening.mix += step;

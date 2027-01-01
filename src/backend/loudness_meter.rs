@@ -209,10 +209,13 @@ pub(crate) struct InputObserver {
     meter: Option<LoudnessMeter>,
 }
 
+#[cfg(not(feature = "dual-probe"))]
 static CAP_BLOCKS: AtomicU64 = AtomicU64::new(0);
+#[cfg(not(feature = "dual-probe"))]
 static MAX_CUT: AtomicU64 = AtomicU64::new(0);
 
 impl InputObserver {
+    #[cfg(not(feature = "dual-probe"))]
     pub(crate) fn falling(&self) -> bool {
         let Some(meter) = self.meter.as_ref() else { return false; };
         let r = meter.reading();
@@ -220,6 +223,7 @@ impl InputObserver {
                  (Some(m), Some(s)) if m < s - 6.0 && m < -32.0)
     }
 
+    #[cfg(not(feature = "dual-probe"))]
     pub(crate) fn record_cut(&self, db: f32) {
         if db > 0.01 {
             CAP_BLOCKS.fetch_add(1, Ordering::Relaxed);
@@ -252,10 +256,13 @@ impl InputObserver {
 }
 
 pub(crate) fn report_latest() {
-    let count = CAP_BLOCKS.load(Ordering::Relaxed);
-    if count > 0 {
-        let peak = f32::from_bits(MAX_CUT.load(Ordering::Relaxed) as u32);
-        eprintln!("OV trial: cumulative_cut_blocks={count} largest_cut={peak:.2} dB");
+    #[cfg(not(feature = "dual-probe"))]
+    {
+        let count = CAP_BLOCKS.load(Ordering::Relaxed);
+        if count > 0 {
+            let peak = f32::from_bits(MAX_CUT.load(Ordering::Relaxed) as u32);
+            eprintln!("OV trial: cumulative_cut_blocks={count} largest_cut={peak:.2} dB");
+        }
     }
     let pair = LATEST.swap(u64::MAX, Ordering::Relaxed);
     if pair == u64::MAX { return; }

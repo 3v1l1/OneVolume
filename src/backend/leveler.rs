@@ -202,6 +202,8 @@ mod tests {
         );
 
         assert!(leveler.current_gain_db() <= 4.0);
+        leveler.reset();
+        assert_eq!(leveler.current_gain_db(), 0.0);
     }
 
     #[test]

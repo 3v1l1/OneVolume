@@ -18,18 +18,25 @@ pub struct AudioProcessor {
 // already waiting in the queue. Preview frames are never consumed.
 #[derive(Debug, Clone, Copy, Default)]
 struct Opening {
+    // Frame counts at 48 kHz. Arm after 180 ms of loud audio.
+    // Silence holds the 160 ms opening window. The last 20 ms fade out.
     loud: usize,
-    left: usize,
-    trough: usize,
-    qualified: usize,
+    remaining: usize,
+    low_frames: usize,
+    soft_frames: usize,
     mix: f32,
-    modulation: usize,
+    variable_frames: usize,
     history: usize,
     maximum: f32,
     sum: f32,
 }
 
 impl Opening {
+    const ARM: usize = 180 * 48;
+    const WINDOW: usize = 160 * 48;
+
+    // Power and peak include the preview. raw_peak and energy cover
+    // only this slice so each input frame contributes to history once.
     fn observe(&mut self, power: f32, peak: f32, raw_peak: f32, energy: f32, n: usize) -> f32 {
         if power > 0.032 || raw_peak < 0.001 {
             self.history = 0;
@@ -37,27 +44,27 @@ impl Opening {
             self.sum = 0.0;
         }
         if power > 0.032 {
-            self.loud = (self.loud + n).min(8640);
-            self.left = if self.loud >= 8640 { 7680 } else { 0 };
-            self.trough = 0;
-            self.qualified = 0;
-            self.modulation = 0;
+            self.loud = (self.loud + n).min(Self::ARM);
+            self.remaining = if self.loud >= Self::ARM { Self::WINDOW } else { 0 };
+            self.low_frames = 0;
+            self.soft_frames = 0;
+            self.variable_frames = 0;
             return 0.0;
         }
         if raw_peak < 0.001 {
             self.loud = 0;
-            self.trough = 144;
-            self.modulation = 0;
+            self.low_frames = 144;
+            self.variable_frames = 0;
             return 0.0;
         }
         self.loud = self.loud.saturating_sub(n * 4);
-        if self.left == 0 { return 0.0; }
-        self.left = self.left.saturating_sub(n);
+        if self.remaining == 0 { return 0.0; }
+        self.remaining = self.remaining.saturating_sub(n);
         // Allow isolated syllable peaks only after a variable soft
         // opening. A steady dip between loud passages should never
         // qualify for the wider peak range on the returning edge.
         let soft = peak < 0.11 && power < 0.005;
-        self.modulation = self.modulation.saturating_sub(n);
+        self.variable_frames = self.variable_frames.saturating_sub(n);
         if raw_peak >= 0.125 {
             self.history = 0;
             self.maximum = 0.0;
@@ -70,32 +77,32 @@ impl Opening {
         // High-crest onsets can provide evidence earlier than flatter ones.
         if self.history >= 120 && self.sum > 0.001 * self.history as f32
             && self.maximum * self.maximum * self.history as f32 > 5.0 * self.sum {
-            self.modulation = 960;
+            self.variable_frames = 960;
         }
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;
             if mean > 0.001 && mean < 0.005 && self.maximum < 0.11
                 && self.maximum*self.maximum > 2.9*mean {
-                self.modulation = 960;
+                self.variable_frames = 960;
             }
             self.history = 0;
             self.maximum = 0.0;
             self.sum = 0.0;
         }
-        if !soft && (self.trough >= 144 || self.modulation == 0) {
-            if self.qualified >= 96 || self.trough >= 144 { self.left = 0; }
+        if !soft && (self.low_frames >= 144 || self.variable_frames == 0) {
+            if self.soft_frames >= 96 || self.low_frames >= 144 { self.remaining = 0; }
             return 0.0;
         }
-        self.qualified += n;
+        self.soft_frames += n;
         if raw_peak < 0.065 {
-            self.trough += n;
+            self.low_frames += n;
         } else {
-            self.trough = 0;
+            self.low_frames = 0;
         }
         let gate = ((power - 0.00001) / 0.00009).clamp(0.0, 1.0);
         let ceiling = ((0.26-peak)/0.025).clamp(0.0,1.0)
             .min(((0.023-power)/0.005).clamp(0.0,1.0));
-        gate * ceiling * (self.left as f32 / 960.0).min(1.0)
+        gate * ceiling * (self.remaining as f32 / 960.0).min(1.0)
     }
 }
 
@@ -486,6 +493,9 @@ impl AudioProcessor {
         // 4. Independent final peak limiter
         // ------------------------------------------------------------
 
+        // Crossfade both channels towards the dry input together.
+        // The controller keeps tracking normally and the final limiter
+        // sees the mixed samples. No buffer growth or extra waiting.
         if previewing {
             for i in (0..n).step_by(24) {
                 let end = (i+24).min(n);

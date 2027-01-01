@@ -34,7 +34,11 @@ The Zorin OS test build passed 70 Python and 82 Rust tests with one Rust test ig
 
 Before the latest recovery adjustment, on 36 matched speech pairs, median recovery to within 2 dB below the input improved from 240 ms to 70 ms. The first 100 ms improved by a median 5.4 dB. **18 of 36 openings still measured more than 1 dB below input.** In 48 loud returns, the highest first-20-ms RMS was −10.34 dBFS. These offline measurements apply to the test material. Physical speaker levelling remains unverified.
 
-The current processor allows up to 0.95 dB of additional recovery inside the existing 12 dB cap. Replaying the same two clips at 48 kHz across three block sizes, two levels and three gaps reduced openings more than 1 dB below input from 18 to 15 of 36. Median recovery to within 2 dB below input improved from 70 to 40 ms. The worst opening was still 7.69 dB below input. These are offline comparisons on two voices. The adjustment applies to other audio as well.
+### Dialogue after loud scenes
+
+At 48 kHz, when at least 2.5 ms of additional stereo audio is already queued, OneVolume checks for a quiet opening after sustained loud audio. It briefly blends back toward the original signal before peak limiting. It falls back to normal processing when the preview is unavailable. This responds to signal levels and can also affect music.
+
+In offline replays of two voices at two levels, three gaps and three block sizes, openings averaging more than 1 dB below input over the first 100 ms fell from 15/36 to 0/36. Worst loss fell from 7.69 to 0.77 dB. Median recovery to within 2 dB below input stayed at 40 ms. Individual syllables and other recordings may still be attenuated.
 
 - Positive gain is bounded using each block’s original level and peak. Entering bypass resets the processor. Quiet passages can temporarily recover up to 12 dB of attenuation towards unity, with a faster rise than the normal controller. Listen for pumping, abrupt changes and the opening syllables of speech. This rule applies to music too.
 - For calls without a microphone stream, close the app and run `~/.local/bin/onevolume-beta --players-only`. This session excludes all supported browsers including video tabs. Ordinary launches retain browser processing.

@@ -1060,23 +1060,28 @@ mod dialogue_curve_tests {
 
     #[test]
     fn mixed_block_after_short_dip_limits_peak_and_rms_rise() {
-        // One leading frame places the return inside a 512-frame callback.
-        let mut samples = vec![0.0_f32];
-        for (db, frames) in [(-10.0_f32, 24000), (-36.0, 480), (-21.0, 4800)] {
-            let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
-            samples.extend((0..frames).map(|i|
-                peak * (std::f32::consts::TAU * i as f32 / 48.0).sin()));
+        // Unmodified 1.0.1 reference levels in dBFS, measured with
+        // the same phase resets, gain history and callback alignment.
+        for (hz, offset, dip_frames, dip_db, rms_ref, peak_ref) in [
+            (1000.0, 1, 480, -36.0, -29.99, -20.90),
+            (100.0, 128, 768, -30.0, -31.08, -26.58),
+        ] {
+            let mut samples = vec![0.0_f32; offset];
+            for (db, frames) in [(-10.0_f32, 24000), (dip_db, dip_frames), (-21.0, 4800)] {
+                let peak = 2.0_f32.sqrt() * 10.0_f32.powf(db / 20.0);
+                samples.extend((0..frames).map(|i|
+                    peak * (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin()));
+            }
+            let mut p = AudioProcessor::new(48000.0);
+            for block in samples.chunks_mut(512) {
+                let mut right = block.to_vec();
+                p.process_stereo(block, &mut right);
+            }
+            let tail = &samples[samples.len() - 4800..];
+            let rms = AudioProcessor::rms_db(&tail[..960]);
+            let peak = 20.0 * tail[..2400].iter().map(|x| x.abs()).fold(0.0, f32::max).log10();
+            assert!((rms - rms_ref).abs() <= 1.0, "{hz} Hz, 20 ms RMS {rms}");
+            assert!((peak - peak_ref).abs() <= 1.0, "{hz} Hz, 50 ms peak {peak}");
         }
-        let mut p = AudioProcessor::new(48000.0);
-        for block in samples.chunks_mut(512) {
-            let mut right = block.to_vec();
-            p.process_stereo(block, &mut right);
-        }
-        let tail = &samples[24481..];
-        let rms = AudioProcessor::rms_db(&tail[..960]);
-        let peak = 20.0 * tail[..2400].iter().map(|x| x.abs()).fold(0.0, f32::max).log10();
-        // Before recovery changes: -29.99 dBFS RMS and -20.90 dBFS peak.
-        assert!(rms.is_finite() && rms <= -28.99, "20 ms RMS {rms}");
-        assert!(peak.is_finite() && peak <= -19.90, "50 ms peak {peak}");
     }
 }

@@ -50,7 +50,7 @@ def replacement_ready(old,graph):
     if old is None or current is None or old==current:return False
     props=[(o.get("info") or {}).get("props") or {} for o in graph]
     return (any(p.get("media.class")=="Audio/Sink" and
-                str(p.get("node.name","")).startswith(("alsa_output.","bluez_output.")) for p in props)
+                str(p.get("node.name","")).startswith(("alsa_output.","bluez_output.","bluez_sink.")) for p in props)
             and any(p.get("application.name")=="WirePlumber" for p in props))
 
 def wait_for_server(old):
@@ -58,6 +58,9 @@ def wait_for_server(old):
     while time.monotonic()<deadline:
         try:
             graph=json.loads(subprocess.check_output(["pw-dump"],timeout=2,stderr=subprocess.DEVNULL))
+            # A healthy, unchanged server means ordinary worker loss.
+            # Keep the fail-safe exit instead of masking a worker crash.
+            if cookie(graph)==old:return False
             if replacement_ready(old,graph):return True
         except (OSError,ValueError,subprocess.SubprocessError):pass
         time.sleep(.4)
@@ -192,17 +195,23 @@ def stop(p):
 
 def run(players_only=False):
     lock=guard()
-    for attempt in range(2):
+    restarts=collections.deque()
+    while True:
         old=cookie(preflight())
-        if not session(players_only,old,attempt):return
-        say('New PipeWire session detected. Reopening OneVolume once.')
+        if not session(players_only,old):return
+        now=time.monotonic()
+        while restarts and now-restarts[0]>=60:
+            restarts.popleft()
+        if len(restarts)>=3:
+            raise RuntimeError('PipeWire keeps restarting. Reopen OneVolume when audio is stable.')
+        restarts.append(now)
+        say('New PipeWire session detected. Reopening OneVolume. Resume playback if needed.')
 
-def session(players_only,old,attempt):
+def session(players_only,old):
     env=dict(os.environ,OV_DUAL_PROBE='1',ONEVOLUME_ROUTING='live')
     env.pop('OV_VLC_PROBE',None)
     env['OV_PLAYERS_ONLY']='1' if players_only else '0'
     enabled=True
-    changed=False
     stats=Stats()
     tail=collections.deque(maxlen=160)
     interrupted=False
@@ -215,7 +224,6 @@ def session(players_only,old,attempt):
         for line in app.stdout:
             stats.feed(line)
             if "USER TOGGLE: enabled=" in line:enabled=line.strip().endswith("=true")
-            if "PipeWire instance changed, dropping old route state" in line:changed=True
             if 'OV-' in line or 'error' in line.lower() or 'input=' in line:tail.append(line)
             if 'UI detected=' in line:say(line.strip())
             if 'OV-Q' in line and time.monotonic()>=next_update:
@@ -234,7 +242,9 @@ def session(players_only,old,attempt):
         atomic(state/'summary.txt',summary.encode(),0o600)
         say(summary)
     if code and not interrupted:
-        if code==70 and enabled and changed and attempt==0 and old is not None:
+        # The worker may exit during an outage before seeing a new Core.
+        # A different live cookie is required even if it logged a restart.
+        if code==70 and enabled and old is not None:
             if wait_for_server(old):
                 atomic(state/'previous-server.log',''.join(tail).encode(),0o600)
                 return True

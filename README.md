@@ -36,7 +36,7 @@ On 36 matched speech pairs, median recovery to within 2 dB below the input impro
 
 - Positive gain is bounded using each block’s original level and peak. Entering bypass resets the processor. Quiet passages can temporarily recover up to 12 dB of attenuation towards unity, with a faster rise than the normal controller. Listen for pumping, abrupt changes and the opening syllables of speech. This rule applies to music too.
 - For calls without a microphone stream, close the app and run `~/.local/bin/onevolume-beta --players-only`. This session excludes all supported browsers including video tabs. Ordinary launches retain browser processing.
-- The launcher tries to reopen once after a worker exit with code 70, a reported PipeWire session change and a different server cookie with WirePlumber and an eligible hardware sink. It skips recovery after a reported disable or intentional close. A player may need separate recovery.
+- After worker exit 70 the launcher checks for a new PipeWire server for up to 15 seconds. It reopens only with a different server cookie, WirePlumber and a supported output. It allows at most three automatic relaunches per minute and preserves `--players-only`. It skips recovery after a reported disable or intentional close. A player may need separate recovery.
 - Queue reports count refills within 100 ms, later refills and a pending refill. The missing frame total counts the deficit on the first short pull of each episode. These counts cannot establish audibility or replace listening.
 
 ## Scope and limitations
@@ -45,7 +45,7 @@ On 36 matched speech pairs, median recovery to within 2 dB below the input impro
 - A matching microphone capture can bypass the whole browser, including a muted track. Listen-only calls and notifications can look like media. Disable processing for calls if in doubt. Discord desktop is outside the allowlist.
 - Unsupported streams manually moved to OneVolume Input may be released. Avoid choosing that virtual input as the system default. Ambiguous outputs can cause the app to exit. Multiple processed streams share gain.
 - Quiet dialogue may start softly after loud audio. Sudden loud transitions, including after re-enabling or leaving bypass, may briefly sound louder than expected. The limiter targets sample peaks, with no true-peak guarantee.
-- Restarting the audio server may require reopening both the player and OneVolume. A watchdog exit also requires relaunch. Use the launcher rather than starting multiple raw binaries.
+- If playback stops after an audio server restart, resume or reopen the player. If automatic recovery times out, reopen OneVolume. A watchdog exit also requires relaunch. Use the launcher rather than starting multiple raw binaries.
 - On the earlier build, the measured digital monitor delay was 42.67 ms. Device delay and acoustic output were not measured. An eight-hour silent test recorded zero dropped frames, one paused route sample and 160 short reads. Of these, 156 were near transitions, three clustered in two consecutive reports and one lacked context. Audible continuity was not tested.
 
 ## Development

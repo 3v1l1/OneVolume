@@ -10,6 +10,7 @@ pub struct AudioProcessor {
     detector_db: f32,
     pause_samples: usize,
     resume_left: usize,
+    opening_left: usize,
     multiband: MultibandProcessor,
 }
 
@@ -49,7 +50,7 @@ impl AudioProcessor {
             target_gain_db: 0.0,
             limiter_gain_db: 0.0,
             detector_db: f32::NEG_INFINITY,
-            pause_samples: 0, resume_left: 0,
+            pause_samples: 0, resume_left: 0, opening_left: 0,
             multiband: MultibandProcessor::new(sample_rate),
         }
     }
@@ -207,6 +208,7 @@ impl AudioProcessor {
     pub(crate) fn reset_trial_timing(&mut self) {
         self.pause_samples = 0;
         self.resume_left = 0;
+        self.opening_left = 0;
     }
 
     #[cfg(any(test, not(feature = "dual-probe")))]
@@ -258,6 +260,7 @@ impl AudioProcessor {
             let previous = self.pause_samples;
             self.pause_samples = if is_silent { previous.saturating_add(n) } else { 0 };
             if !is_silent && previous >= (self.sample_rate * 0.200).round() as usize {
+                self.opening_left = (self.sample_rate * 0.100).round() as usize;
                 self.resume_left = (self.sample_rate * 0.250).round() as usize;
             }
             if self.resume_left > 0 && !is_silent {
@@ -356,8 +359,17 @@ impl AudioProcessor {
         // over 150 ms and can still attenuate a soft opening after a cut.
         // Recover only measured band loss while the slow rider is cutting.
         // Fade the extra correction out before a louder or mixed block.
+        // A pause of at least 200 ms arms opening_left. For the first
+        // 100 ms only, allow recovery closer to target on soft returns.
+        // A loud return cancels the extension for the rest of this pause.
+        if raw_input_db >= Self::TARGET_DB || peak >= 0.25 {
+            self.opening_left = 0;
+        }
+        let resume = (self.opening_left as f32 / (self.sample_rate * 0.020)).min(1.0);
+        self.opening_left = self.opening_left.saturating_sub(n);
+        let taper = 5.0 - 3.5 * resume;
         let weight = ((raw_input_db + 55.0) / 8.0).clamp(0.0, 1.0)
-            .min(((Self::TARGET_DB - raw_input_db) / 5.0).clamp(0.0, 1.0));
+            .min(((Self::TARGET_DB - raw_input_db) / taper).clamp(0.0, 1.0));
         let quiet = ((-24.0 - raw_input_db) / 3.0).clamp(0.0, 1.0);
         let soft_peak = ((0.16 - peak) / 0.06).clamp(0.0, 1.0);
         let band_loss = (raw_input_db - input_db).clamp(0.0, 3.0) * quiet * soft_peak;

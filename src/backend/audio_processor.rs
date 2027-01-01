@@ -68,6 +68,9 @@ impl Opening {
             self.sum += energy;
         }
         self.variable_frames = self.variable_frames.saturating_sub(n);
+        if self.history >= 120 && self.maximum*self.maximum*self.history as f32 > 4.5*self.sum {
+            self.variable_frames = 960;
+        }
         if self.history >= 240 {
             let mean = self.sum / self.history as f32;
             if mean > 0.00003 && self.maximum*self.maximum > 3.0*mean {
@@ -514,15 +517,19 @@ impl AudioProcessor {
                 // Start fading before a sustained return reaches this slice.
                 let sustained = next_sum > 0.005 * 96.0 && next_peak*next_peak*96.0 < 2.8 * next_sum;
                 let weight = self.opening.observe(energy/120.0,top,now,recent,end-i);
-                let broad = curvature * both > 3.0 * slope * slope;
-                let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope;
+                let broad = curvature * both > 2.0 * slope * slope;
+                let varied = self.opening.variable_frames > 0 && broad && curvature < 0.8 * slope
+                    && (next_sum < 0.009 * 96.0 || curvature * both > 4.5 * slope * slope);
+                if recent < 0.005 * (end-i) as f32 && next_sum > 0.020 * 96.0 && self.opening.variable_frames == 0 {
+                    self.opening.hold = 480;
+                }
                 let bass = slope < 0.00025 * both;
                 if (bass && next_peak > 0.10) || (next_sum > 0.005 * 96.0 && slope > 0.09 * both)
-                    || (next_sum > 0.008 * 96.0 && next_peak*next_peak*96.0 < 2.7*next_sum) {
-                    self.opening.hold = 240;
+                    || (next_sum > 0.008 * 96.0 && !varied && next_peak*next_peak*96.0 < 2.7*next_sum) {
+                    self.opening.hold = self.opening.hold.max(165);
                 }
                 self.opening.hold = self.opening.hold.saturating_sub(end-i);
-                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 && (!sustained || varied) {
+                let target = if previous_gain_db < 0.0 && self.opening.hold == 0 && (!sustained || varied) && (next_sum < 0.006*96.0 || varied) {
                     if varied && self.opening.remaining > 0 && next_sum > 0.0001*96.0 {
                         weight.max(((0.39-top)/0.03).clamp(0.0,1.0)
                             .min(((0.05-energy/120.0)/0.009).clamp(0.0,1.0))

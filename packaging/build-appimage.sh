@@ -12,7 +12,13 @@ install -m644 onevolume.py packaging/portable.py "$root/usr/bin/"
 cp packaging/icons/com.onevolume.OneVolume.svg "$root/onevolume.svg"
 ln -s onevolume.svg "$root/.DirIcon"
 cp LICENSE packaging/runtime-LICENSE "$root/usr/share/licenses/"
-python3 packaging/notices.py "$root/usr/share/licenses"
+mkdir "$tmp/crates"
+cp Cargo.lock Cargo.toml "$tmp/crates/"
+mkdir "$tmp/crates/src"
+touch "$tmp/crates/src/main.rs"
+script=$PWD/packaging/notices.py
+(cd "$tmp/crates" && python3 "$script")
+mv "$tmp/crates/notices" "$root/usr/share/licenses/crates"
 cat > "$root/onevolume.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application

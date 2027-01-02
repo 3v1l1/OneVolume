@@ -369,7 +369,13 @@ impl AudioProcessor {
         if previewing {
             for i in 0..n { dry[i] = [left[i],right[i]]; }
         } else {
-            self.opening = Opening::default();
+            // A briefly empty queue can supply a zero block without preview.
+            // Keep only the armed time, never a stale mix or spectral estimate.
+            // Any active block without lookahead still takes the normal path.
+            let remaining = if peak == 0.0 && self.pause_samples <= 96_000 {
+                self.opening.remaining
+            } else { 0 };
+            self.opening = Opening { remaining, ..Opening::default() };
         }
 
         // Adaptive stereo-linked frequency compression.
@@ -1392,6 +1398,64 @@ mod preview_tests {
                 };
                 assert!(peak(true) <= peak(false) + 1.0, "{shift} {duration}");
             }
+        }
+    }
+
+    #[test]
+    fn silent_queue_gap_preserves_only_the_armed_opening() {
+        let mut processor = AudioProcessor::new(48000.0);
+        let loud = tone(510, 440.0, -10.0);
+        for i in (0..24000).step_by(480) {
+            let mut left = loud[i..i+480].to_vec();
+            let mut right = left.clone();
+            let next: [[f32; 2]; 120] = std::array::from_fn(|j| [loud[i+480+j]; 2]);
+            processor.process_preview(&mut left, &mut right, &next);
+        }
+        let armed = processor.opening.remaining;
+        assert!(armed > 0);
+        for _ in 0..30 {
+            processor.process_stereo(&mut [0.0;480], &mut [0.0;480]);
+        }
+        assert_eq!(processor.opening.remaining, armed);
+        assert_eq!(processor.opening.mix, 0.0);
+        let mut expired = processor;
+        for _ in 0..171 {
+            expired.process_stereo(&mut [0.0;480], &mut [0.0;480]);
+        }
+        assert_eq!(expired.opening.remaining, 0);
+        let signal = tone(110, 1000.0, -28.0);
+        let mut out = signal[..4800].to_vec();
+        for (i, left) in out.chunks_mut(480).enumerate() {
+            let next: [[f32; 2]; 120] = std::array::from_fn(|j| [signal[(i+1)*480+j]; 2]);
+            let mut right = left.to_vec();
+            processor.process_preview(left, &mut right, &next);
+            assert_eq!(left, right.as_slice());
+        }
+        assert!((AudioProcessor::rms_db(&out) + 28.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn missing_preview_never_carries_a_mix_into_a_loud_return() {
+        for level in [-19.0, -16.0, -13.0, -10.0] {
+            let mut p = AudioProcessor::new(48000.0);
+            p.current_gain_db = -10.0;
+            p.opening.remaining = 7680;
+            p.opening.mix = 1.0;
+            p.process_stereo(&mut [0.0;480], &mut [0.0;480]);
+            let mut baseline = p;
+            baseline.opening = Default::default();
+            let signal = tone(30, 440.0, level);
+            let render = |mut controller: AudioProcessor| {
+                let mut left = signal[..960].to_vec();
+                let mut right = left.clone();
+                let next: [[f32; 2]; 120] = std::array::from_fn(|j| [signal[960+j]; 2]);
+                controller.process_preview(&mut left, &mut right, &next);
+                let peak = left.iter().map(|x| x.abs()).fold(0.0, f32::max);
+                (AudioProcessor::rms_db(&left), 20.0*peak.log10())
+            };
+            let (rms,peak) = render(p);
+            let (reference,limit) = render(baseline);
+            assert!(rms <= reference+1.0 && peak <= limit+1.0, "{level}");
         }
     }
 }

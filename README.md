@@ -2,26 +2,25 @@
 
 OneVolume helps keep dialogue audible and loud scenes more comfortable. Open it, play a video in Firefox or VLC, and use the on-screen button to hear the difference.
 
-**Already installed?** Search for **OneVolume** in your applications menu. You only need the terminal for installation and optional settings.
+## Quick start
 
-**First time here?** [Download OneVolume 1.0.1 for Linux](https://github.com/3v1l1/OneVolume/releases/download/v1.0.1/OneVolume-1.0.1-source-recovery.tar.gz) · [See the release notes](https://github.com/3v1l1/OneVolume/releases/tag/v1.0.1)
+[Download the Linux AppImage for x86-64](https://github.com/3v1l1/OneVolume/releases/download/v1.0.2/OneVolume-1.0.2-x86_64.AppImage) · [Release notes and checksums](https://github.com/3v1l1/OneVolume/releases/tag/v1.0.2)
 
-This version comes as source code. Your computer builds the app during installation. Allow several minutes and keep your internet connection on. There is no AppImage or `install.sh` for 1.0.1. If you prefer a double-click installer, skip these steps for now.
-
-<details>
-<summary>Try the development AppImage on a recent x86-64 Linux desktop</summary>
-
-Download the OneVolume-x86_64 artifact from a successful Linux distribution check on GitHub Actions. Extract the zip and open a terminal in that folder.
+Close any running copy. Right-click the downloaded file, open **Properties → Permissions**, allow it to run as a program, then double-click it. Or open Terminal and run
 
 ```sh
-sha256sum -c OneVolume-x86_64.AppImage.sha256 &&
-chmod +x OneVolume-x86_64.AppImage &&
-./OneVolume-x86_64.AppImage
+cd ~/Downloads &&
+chmod +x OneVolume-1.0.2-x86_64.AppImage &&
+./OneVolume-1.0.2-x86_64.AppImage
 ```
 
-This test build bundles the engine and launcher. It uses system GTK 4, Python 3, PipeWire libraries and tools, and WirePlumber. It targets Ubuntu 24.04 or compatible newer desktops. It shares the installed app's lock and session logs. Close any running copy first. No installation or menu changes are needed. If mounting fails, run `./OneVolume-x86_64.AppImage --appimage-extract-and-run`. Delete the file to remove it.
+[Play a video](#4-play-a-video) once the window opens. If mounting fails, add `--appimage-extract-and-run` to the last command. Delete the AppImage to remove it. It shares the installed app's session logs and requires system GTK 4, Python 3, PipeWire tools and libraries, and WirePlumber. It targets Ubuntu 24.04 and compatible x86-64 desktops.
 
-</details>
+**Bluetooth stuck in mono?** Close calls, recording apps and Sound settings, pause videos and close OneVolume. Add `--restore-stereo` to the last command to try one reconnect. This can briefly disconnect the speaker. The Sony mono startup test on physical hardware is pending.
+
+## Optional installation in your applications menu
+
+[Download the 1.0.2 source archive](https://github.com/3v1l1/OneVolume/releases/download/v1.0.2/OneVolume-1.0.2-source.tar.gz) and follow steps 1–3. This builds the app locally and may take several minutes. An existing installation can be upgraded the same way.
 
 ## 1. Get your computer ready
 
@@ -81,7 +80,7 @@ You should see two version numbers and a list of audio devices. If a command fai
 ## 2. Extract the download
 
 1. Open **Files → Downloads**.
-2. Right-click **OneVolume-1.0.1-source-recovery.tar.gz** and choose **Extract Here** or **Extract**.
+2. Right-click **OneVolume-1.0.2-source.tar.gz** and choose **Extract Here** or **Extract**.
 3. Open the extracted folder. If you see another folder inside, open it until you see **onevolume.py** and **Cargo.toml** together.
 4. Right-click an empty space in that folder and choose **Open in Terminal**. If that option is missing, open Terminal, type `cd ` with a space after it, drag the folder into Terminal and press Enter.
 
@@ -112,14 +111,14 @@ Keep the window open while listening. Close it to stop OneVolume and return to n
 | “command not found” or Rust edition errors | Check step 1, update Rust and reopen Terminal. |
 | `wpctl status` fails | Check that ordinary desktop sound works. Run the command from your desktop account without sudo. |
 | Installation stopped | Look for the first error. If a build log was created, open `~/.local/state/onevolume-beta/build.log`. |
-| No menu icon | Run `~/.local/bin/onevolume-beta` in Terminal. The old filename is kept for upgrades. It launches 1.0.1 after installation. |
-| Waiting for stereo output | Pick your physical output in Sound settings. For Bluetooth, select **High Fidelity Playback (A2DP)** if available. Pause calls first. |
+| No menu icon | Run `~/.local/bin/onevolume-beta` in Terminal. The old filename is kept for upgrades. It launches 1.0.2 after installation. |
+| Select stereo output | Pick your physical output in Sound settings. For Bluetooth, select **High Fidelity Playback (A2DP)** if available. Pause calls first. |
 | Video plays but OneVolume stays inactive | Try Firefox or VLC with a stereo video. A tab using the microphone can make the whole browser bypass OneVolume. |
 | Sound stopped | Close OneVolume, select your speakers again, then resume or reopen the player. |
 
 If you're still stuck, [open an issue](https://github.com/3v1l1/OneVolume/issues/new) with your Linux version, the app you were playing and the exact error. Remove personal paths and private details before sharing logs.
 
-## Remove OneVolume
+## Remove a menu installation
 
 Close the window, open Terminal and run
 
@@ -163,9 +162,9 @@ To read the most recent session summary after closing OneVolume, run `~/.local/b
 <details>
 <summary>Testing, limitations and developer instructions</summary>
 
-The 1.0.1 build and installation checks passed on Ubuntu 24.04, Debian 13, Fedora, Arch Linux and openSUSE Tumbleweed. These checks run in containers. Real hardware varies.
+The 1.0.2 build and installation checks passed on Ubuntu 24.04, Debian 13, Fedora, Arch Linux and openSUSE Tumbleweed. These checks run in containers. Real hardware varies.
 
-On openSUSE Tumbleweed with Firefox and a Sony SRS-XB100, the optional recovery mode restored stereo after a PipeWire restart. Stereo was observed after 25.9 seconds including the test wait. Firefox returned to direct stereo when OneVolume closed. This result covers one device and setup.
+On an earlier build on openSUSE Tumbleweed with Firefox and a Sony SRS-XB100, the optional recovery mode restored stereo after a PipeWire restart. Stereo was observed after 25.9 seconds including the test wait. Firefox returned to direct stereo when OneVolume closed. This result covers one device and setup.
 
 In a separate test with that speaker, relative microphone measurements agreed with the digital level changes within 0.76 dB across three levels, using seven shared tones. This was an uncalibrated comparison. The 32 ms digital processing delay excludes Bluetooth and speaker delays.
 

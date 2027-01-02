@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OneVolume 1.0.1 installer, launcher, report and uninstaller."""
+"""OneVolume 1.0.2 installer, launcher, report and uninstaller."""
 import argparse, collections, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 home=Path.home()
@@ -109,7 +109,7 @@ def install():
     src=Path.cwd()
     pw=src/'src/backend/pipewire'
     if not (pw/'dual.rs').is_file() or not all((src / f).is_file() for f in ('Cargo.toml','Cargo.lock','src/backend/pipewire/test_restart.py')):
-        raise RuntimeError('Run inside the OneVolume 1.0.1 project directory.')
+        raise RuntimeError('Run inside the OneVolume 1.0.2 project directory.')
     check_tools(['cargo','rustc','pkg-config'])
     preflight()
     needed=[x for x in ('gtk4','libpipewire-0.3','libspa-0.2') if subprocess.call(['pkg-config','--exists',x])!=0]

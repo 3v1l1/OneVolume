@@ -142,3 +142,36 @@ jobs:
           path: ${{ runner.temp }}/portable/OneVolume-x86_64.AppImage*
           if-no-files-found: error
           retention-days: 14
+
+  release-102:
+    name: Publish OneVolume 1.0.2
+    needs: distro
+    if: github.event_name == 'push' && github.repository == '3v1l1/OneVolume' && github.ref == 'refs/heads/main' && github.event.before == '4dc640cb2c3ce1562a7f69d4cf2a8805fc64d548'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OneVolume-x86_64
+          path: dist
+      - name: Verify and publish this build only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          grep -Fx 'version = "1.0.2"' Cargo.toml
+          git archive --format=tar.gz --prefix=OneVolume-1.0.2/ -o dist/OneVolume-1.0.2-source.tar.gz HEAD
+          cd dist
+          sha256sum -c OneVolume-x86_64.AppImage.sha256
+          mv OneVolume-x86_64.AppImage OneVolume-1.0.2-x86_64.AppImage
+          sha256sum OneVolume-1.0.2-x86_64.AppImage OneVolume-1.0.2-source.tar.gz > SHA256SUMS
+          gh release create v1.0.2 --target "$GITHUB_SHA" --title "OneVolume 1.0.2" --notes-file ../docs/release-1.0.2.md --draft OneVolume-1.0.2-x86_64.AppImage OneVolume-1.0.2-source.tar.gz SHA256SUMS
+          gh release edit v1.0.2 --draft=false --latest

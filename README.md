@@ -125,6 +125,14 @@ Microphone use can exclude an entire browser. Listen-only calls and notification
 ~/.local/bin/onevolume-beta --players-only
 ```
 
+**Already stuck in mono when opening OneVolume?** In builds that list `--restore-stereo` in `--help`, close OneVolume, stop playback and close calls, recording apps and Sound settings. Keep the speaker selected and run
+
+```sh
+~/.local/bin/onevolume-beta --restore-stereo
+```
+
+This can briefly disconnect the selected Bluetooth device. It checks for Audio Sink support and an idle device before trying once. Check Sound settings for stereo before resuming playback. If the speaker stays disconnected, reconnect it in Bluetooth settings. This startup option requires `pactl` and `bluetoothctl` and is unavailable in v1.0.1.
+
 **Optional Bluetooth recovery** requires `pactl` and `bluetoothctl`. Start with your speaker selected in stereo. Close any existing OneVolume window, then run
 
 ```sh

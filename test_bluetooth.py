@@ -20,9 +20,13 @@ class Recovery(unittest.TestCase):
         mock(ov.time, 'sleep')
         self.output = NAME
         self.channels = 1
+        self.device_info = 'UUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)'
         self.captures = b''
         self.graph = [{'type':'PipeWire:Interface:Core','info':{'cookie':7}}]
         def fake(args, **kwargs):
+            if args[0] == 'bluetoothctl':
+                self.assertEqual(args, ['bluetoothctl','info',ADDRESS])
+                return self.device_info
             if args[0] == 'pw-dump':
                 return json.dumps(self.graph)
             if args[-1] == 'source-outputs':
@@ -102,6 +106,33 @@ class Recovery(unittest.TestCase):
         self.attempt()
         self.assertEqual(self.run.call_count,2)
         self.assertEqual(self.run.call_args.args[0][1],'connect')
+
+    def test_startup_only_once(self):
+        with patch.object(ov,'guard'), patch.object(ov,'preflight',return_value=self.graph), \
+             patch.object(ov.shutil,'which',return_value='found'), \
+             patch.object(ov,'session',side_effect=[True,False]) as session:
+            ov.run(restore=True)
+            self.assertEqual(session.call_args_list,
+                [call(False,7,reconnect=ADDRESS,startup=True),call(False,7)])
+            self.channels = 2
+            self.assertIsNone(ov.startup_address())
+
+    def test_startup_idle_speaker(self):
+        ov.recover_bluetooth(ADDRESS,7,self.cancel,startup=True)
+        self.assertEqual([c.args[0][1] for c in self.run.call_args_list],['disconnect','connect'])
+
+    def test_startup_skips_capture_or_changed_default(self):
+        self.captures = b'12'
+        ov.recover_bluetooth(ADDRESS,7,self.cancel,startup=True)
+        self.captures = b''
+        self.output = NAME.replace('00_', 'FF_')
+        ov.recover_bluetooth(ADDRESS,7,self.cancel,startup=True)
+        self.run.assert_not_called()
+
+    def test_startup_requires_audio_sink_support(self):
+        self.device_info = 'Headset only'
+        ov.recover_bluetooth(ADDRESS,7,self.cancel,startup=True)
+        self.run.assert_not_called()
 
     def test_opt_in(self):
         for opt in (False,True):

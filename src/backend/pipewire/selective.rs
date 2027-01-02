@@ -153,6 +153,7 @@ pub struct Report {
     pub count: usize,
     pub detected: Option<String>,
     pub online: bool,
+    observed: Option<Instant>,
     plan: Option<(bool, [u32; 6])>,
 }
 
@@ -166,34 +167,50 @@ fn parse(line: &str) -> Option<Report> {
         Some((verb == "make", <[u32; 6]>::try_from(values).ok()?))
     });
     Some(Report { ready, count, detected: (!names.is_empty()).then(|| names.to_owned()),
-        online: true, plan })
+        online: true, observed: Some(Instant::now()), plan })
 }
 
 #[derive(Default)]
 pub struct Output {
     pair: Option<[u32; 6]>,
-    attempted: bool,
+    attempts: u8,
+    last_missing: Option<Instant>,
     links: Vec<pipewire::link::Link>,
     missing: u8,
 }
 
 impl Output {
-    pub fn update(&mut self, core: &pipewire::core::CoreRc, state: &Report) {
+    fn request(&mut self, state: &Report) -> Option<[u32; 6]> {
         if self.pair != state.plan.map(|(_, ids)| ids) {
             self.links.clear();
             self.pair = state.plan.map(|(_, ids)| ids);
-            self.attempted = false;
+            self.attempts = 0;
+            self.last_missing = None;
             self.missing = 0;
         }
-        let Some((make, ids)) = state.plan else { return };
+        let (make, ids) = state.plan?;
         if !make {
             self.missing = 0;
-            return;
+            self.last_missing = None;
+            if state.ready { self.attempts = 0; }
+            return None;
         }
-        self.missing = self.missing.saturating_add(1);
-        if self.missing != 2 || self.attempted { return; }
-        let [src, sink, left, right, fl, fr] = ids;
-        self.attempted = true;
+        // The timer may see the same snapshot repeatedly during a worker stall.
+        if self.last_missing == state.observed || self.attempts >= 3 {
+            return None;
+        }
+        self.last_missing = state.observed;
+        self.missing += 1;
+        if self.missing < (2 << self.attempts) { return None; }
+        self.missing = 0;
+        self.attempts += 1;
+        Some(ids)
+    }
+
+    pub fn update(&mut self, core: &pipewire::core::CoreRc, state: &Report) {
+        let Some([src, sink, left, right, fl, fr]) = self.request(state) else { return };
+        // Only discard our stale handles after repeated empty snapshots.
+        self.links.clear();
         for (out, input) in [(left, fl), (right, fr)] {
             let props = pipewire::properties::properties! {
                 "link.output.node" => src.to_string(),
@@ -276,5 +293,33 @@ mod loop_watch_tests {
             drop(tx);
             assert!(!loop_expired(rx,Duration::ZERO,Duration::ZERO));
         }
+    }
+}
+
+#[test]
+fn missing_output_retries_only_on_fresh_reports_and_stops() {
+    let mut output = Output::default();
+    let mut report = parse("0;0;;make:84,51,68,61,20,21").unwrap();
+    let start = Instant::now();
+    for tick in 1..=40 {
+        report.observed = Some(start + Duration::from_millis(tick * 500));
+        assert_eq!(output.request(&report).is_some(), matches!(tick, 2 | 6 | 14));
+        assert!(output.request(&report).is_none());
+    }
+    let ready = parse("1;0;;keep:84,51,68,61,20,21").unwrap();
+    assert!(output.request(&ready).is_none());
+    assert!(output.request(&report).is_none());
+    report.observed = Some(start + Duration::from_secs(21));
+    assert!(output.request(&report).is_some());
+}
+
+#[test]
+fn changed_or_external_wiring_cancels_pending_output_requests() {
+    let mut output = Output::default();
+    let a = parse("0;0;;make:84,51,68,61,20,21").unwrap();
+    let b = parse("0;0;;make:84,52,68,61,22,23").unwrap();
+    let external = parse("0;0;;keep:84,52,68,61,22,23").unwrap();
+    for report in [&a, &b, &external, &b, &Report::default(), &b] {
+        assert!(output.request(report).is_none());
     }
 }

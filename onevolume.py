@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OneVolume 1.0.1 installer, launcher, report and uninstaller."""
+"""OneVolume 1.0.2 installer, launcher, report and uninstaller."""
 import argparse, collections, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 home=Path.home()
@@ -109,7 +109,7 @@ def install():
     src=Path.cwd()
     pw=src/'src/backend/pipewire'
     if not (pw/'dual.rs').is_file() or not all((src / f).is_file() for f in ('Cargo.toml','Cargo.lock','src/backend/pipewire/test_restart.py')):
-        raise RuntimeError('Run inside the OneVolume 1.0.1 project directory.')
+        raise RuntimeError('Run inside the OneVolume 1.0.2 project directory.')
     check_tools(['cargo','rustc','pkg-config'])
     preflight()
     needed=[x for x in ('gtk4','libpipewire-0.3','libspa-0.2') if subprocess.call(['pkg-config','--exists',x])!=0]
@@ -243,18 +243,28 @@ def idle_mono(address, expected):
     return True
 
 
-def recover_bluetooth(address, expected, cancel):
-    """One attempt on a replacement server. Never change the default output."""
+def recover_bluetooth(address, expected, cancel, startup=False):
+    """One opt-in attempt. Never change the default output."""
     try:
-        for delay in (15, 1):
-            if cancel.wait(delay) or not idle_mono(address, expected):
+        if startup:
+            info = subprocess.check_output(['bluetoothctl', 'info', address], text=True,
+                                           timeout=5, stderr=subprocess.DEVNULL)
+            if '0000110b-0000-1000-8000-00805f9b34fb' not in info.lower():
+                say('Skipped reconnect. Bluetooth Audio Sink support was not confirmed.')
+                return
+        for delay in ((1, 1) if startup else (15, 1)):
+            if cancel.wait(delay):
+                return
+            if not idle_mono(address, expected):
+                if startup:
+                    say('Skipped reconnect. Check the output and close calls, recording and playback.')
                 return
         if cancel.is_set():
             return
         def bluez(*args):
             subprocess.run(['bluetoothctl', *args], check=True, timeout=20,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        say('Trying to restore Bluetooth stereo after audio server restart.')
+        say('Trying to restore Bluetooth stereo.')
         try:
             bluez('disconnect', address)
             time.sleep(3)
@@ -266,14 +276,36 @@ def recover_bluetooth(address, expected, cancel):
         say('Bluetooth recovery unavailable. Check the output in Sound settings.')
 
 
-def run(players_only=False, recover=False):
+def startup_address():
+    if not all(shutil.which(x) for x in ('pactl', 'bluetoothctl')):
+        say('Stereo recovery needs pactl and bluetoothctl.')
+        return None
+    try:
+        out = bluetooth_output()
+        if out and out[1] == 1:
+            return out[0]
+        say('No mono Bluetooth default found. Keeping the current output.')
+    except (OSError, subprocess.SubprocessError):
+        say('Could not check the Bluetooth output. Keeping the current output.')
+    return None
+
+
+def run(players_only=False, recover=False, restore=False):
     reconnect = None
     lock=guard()
     restarts=collections.deque()
     while True:
         old=cookie(preflight())
         address = stereo_address() if recover else None
-        if not session(players_only,old,**({"reconnect":reconnect} if reconnect else {})):return
+        options = {"reconnect": reconnect} if reconnect else {}
+        if restore:
+            restore = False
+            initial = startup_address()
+            if initial:
+                options = {"reconnect": initial, "startup": True}
+                if recover:
+                    address = initial
+        if not session(players_only,old,**options):return
         reconnect = address
         now=time.monotonic()
         while restarts and now-restarts[0]>=60:
@@ -283,7 +315,7 @@ def run(players_only=False, recover=False):
         restarts.append(now)
         say('New PipeWire session detected. Reopening OneVolume. Resume playback if needed.')
 
-def session(players_only,old,reconnect=None):
+def session(players_only,old,reconnect=None,startup=False):
     env=dict(os.environ,OV_DUAL_PROBE='1',ONEVOLUME_ROUTING='live')
     env.pop('OV_VLC_PROBE',None)
     env['OV_PLAYERS_ONLY']='1' if players_only else '0'
@@ -299,7 +331,7 @@ def session(players_only,old,reconnect=None):
     helper = None
     try:
         if reconnect:
-            helper = threading.Thread(target=recover_bluetooth, args=(reconnect,old,cancel))
+            helper = threading.Thread(target=recover_bluetooth, args=(reconnect,old,cancel,startup))
             helper.start()
         say('App PID',app.pid)
         for line in app.stdout:
@@ -342,6 +374,8 @@ def main():
     parser.add_argument('--players-only',action='store_true',help='Exclude all browser streams for this session')
     parser.add_argument('--recover-bluetooth',action='store_true',
                         help='After server replacement, reconnect an idle Bluetooth output that fell from stereo to mono once')
+    parser.add_argument('--restore-stereo',action='store_true',
+                        help='At startup only, try one reconnect for an idle mono Bluetooth speaker')
     args=parser.parse_args()
     if args.uninstall:return remove()
     if args.report:return print((state/'summary.txt').read_text())
@@ -349,7 +383,7 @@ def main():
         install()
         if args.install:return
     if not manifest.exists():raise RuntimeError('Use --install from your project directory.')
-    run(args.players_only,args.recover_bluetooth)
+    run(args.players_only,args.recover_bluetooth,args.restore_stereo)
 if __name__=='__main__':
     try:main()
     except KeyboardInterrupt:sys.exit('Checks interrupted.')

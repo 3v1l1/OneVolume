@@ -262,7 +262,7 @@ def main():
     global SUMMARY
     from selective import Graph,snapshot
     for tool in ('pactl','pacat','parec','flatpak','pw-dump'):need(shutil.which(tool),'Missing '+tool)
-    need((ROOT/'Cargo.toml').is_file() and 'name = "onevolume"\nversion = "1.0.1"' in (ROOT/'Cargo.toml').read_text(),'Run inside OneVolume-1.0.1.')
+    need((ROOT/'Cargo.toml').is_file() and 'name = "onevolume"\nversion = "1.0.2"' in (ROOT/'Cargo.toml').read_text(),'Run inside OneVolume-1.0.2.')
     import hashlib
     state=Path(os.getenv('XDG_STATE_HOME') or HOME/'.local/state')/'onevolume-beta'
     state.mkdir(parents=True,exist_ok=True,mode=0o700)

@@ -347,7 +347,7 @@ pub fn build_ui(app: &Application, service: Rc<PipeWireService>) {
                             "Audit • Output unverified • Processing off"
                         });
                     } else if !state.route_ready {
-                        status_for_timer.set_label("🟡 Waiting for stereo output");
+                        status_for_timer.set_label("🟡 Select stereo output in Sound (Bluetooth: A2DP)");
                     } else if state.capture_running {
                         status_for_timer.set_label(&format!(
                             "🟢 Active — {} stream(s)",

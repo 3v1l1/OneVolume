@@ -11,6 +11,8 @@ dest = Path("notices")
 dest.mkdir()
 used = set(cargo('tree','--locked','--offline','--prefix','none','--format','{p}',
                  '--edges','normal,build','--no-dedupe').splitlines())
+# Cargo marks procedural macro crates in the rendered package name.
+used = {entry.removesuffix(' (proc-macro)') for entry in used}
 metadata = json.loads(cargo('metadata','--format-version','1','--locked',
                             '--filter-platform','x86_64-unknown-linux-gnu'))
 absent = []

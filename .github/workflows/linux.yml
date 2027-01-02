@@ -62,6 +62,11 @@ jobs:
               pacman -Syu --noconfirm --needed ca-certificates base-devel clang gtk4 pipewire wireplumber python python-numpy desktop-file-utils dbus
               ;;
             opensuse-tumbleweed)
+              # Some mirrors reject plain HTTP metadata requests.
+              for repo in /etc/zypp/repos.d/*.repo; do
+                test -f "$repo" || continue
+                sed -i 's|http://download.opensuse.org/|https://download.opensuse.org/|g' "$repo"
+              done
               zypper --non-interactive install ca-certificates-mozilla gcc gcc-c++ make pkg-config clang clang-devel 'pkgconfig(gtk4)' 'pkgconfig(libpipewire-0.3)' python3 python3-numpy desktop-file-utils pipewire pipewire-tools wireplumber dbus-1
               ;;
             *) echo "Unknown image $ID"; exit 1 ;;

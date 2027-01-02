@@ -8,6 +8,21 @@ OneVolume helps keep dialogue audible and loud scenes more comfortable. Open it,
 
 This version comes as source code. Your computer builds the app during installation. Allow several minutes and keep your internet connection on. There is no AppImage or `install.sh` for 1.0.1. If you prefer a double-click installer, skip these steps for now.
 
+<details>
+<summary>Try the development AppImage on a recent x86-64 Linux desktop</summary>
+
+Download the OneVolume-x86_64 artifact from a successful Linux distribution check on GitHub Actions. Extract the zip and open a terminal in that folder.
+
+```sh
+sha256sum -c OneVolume-x86_64.AppImage.sha256 &&
+chmod +x OneVolume-x86_64.AppImage &&
+./OneVolume-x86_64.AppImage
+```
+
+This test build bundles the engine and launcher. It uses system GTK 4, Python 3, PipeWire libraries and tools, and WirePlumber. It targets Ubuntu 24.04 or compatible newer desktops. It shares the installed app's lock and session logs. Close any running copy first. No installation or menu changes are needed. If mounting fails, run `./OneVolume-x86_64.AppImage --appimage-extract-and-run`. Delete the file to remove it.
+
+</details>
+
 ## 1. Get your computer ready
 
 You need a Linux desktop using PipeWire and WirePlumber for sound. Open **Terminal** from the applications menu. Copy each command into Terminal with **Ctrl+Shift+V**, then press **Enter**.

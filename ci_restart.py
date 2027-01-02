@@ -42,6 +42,8 @@ def stop(child):
 if __name__ == '__main__':
     if os.environ.get('XDG_RUNTIME_DIR') != '/tmp/ov-runtime' or not Path('/.dockerenv').exists():
         sys.exit('Requires the isolated CI container.')
+    if sys.argv[1:] == ["--portable"]:
+        command = Path("squashfs-root/AppRun").resolve()
     app = None
     previous = -1
     try:

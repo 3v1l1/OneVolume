@@ -38,9 +38,11 @@ jobs:
           set -euo pipefail
           rustup toolchain install stable --profile minimal
           sysroot=$(rustup run stable rustc --print sysroot)
+          mkdir -p "$RUNNER_TEMP/portable"
           docker run --rm -i --pull=always \
             --mount "type=bind,src=$sysroot,dst=/opt/rust,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/portable,dst=/portable" \
             "$IMAGE" /bin/bash -se <<'LINUX'
           set -euo pipefail
           . /etc/os-release
@@ -49,7 +51,7 @@ jobs:
             ubuntu|debian)
               export DEBIAN_FRONTEND=noninteractive
               extra=()
-              if [[ "$ID" == ubuntu ]]; then extra=(xvfb xauth); fi
+              if [[ "$ID" == ubuntu ]]; then extra=(xvfb xauth curl squashfs-tools); fi
               apt-get update
               apt-get install -y --no-install-recommends "${extra[@]}" ca-certificates build-essential pkg-config libclang-dev libgtk-4-dev libpipewire-0.3-dev libspa-0.2-dev python3 python3-numpy desktop-file-utils pipewire-bin pipewire wireplumber dbus-daemon
               ;;
@@ -69,7 +71,7 @@ jobs:
           export CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_DEBUG=0
           mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" /tmp/ov-src
           cd /tmp/ov-src
-          cp -R /source/src /source/Cargo.toml /source/Cargo.lock /source/*.py .
+          cp -R /source/packaging /source/LICENSE /source/src /source/Cargo.toml /source/Cargo.lock /source/*.py .
           rustc --version
           cargo --version
           python3 --version
@@ -118,5 +120,20 @@ jobs:
           test ! -e "$HOME/.local/lib/onevolume-beta/installed.json"
           test ! -e "$HOME/.local/share/applications/onevolume-beta.desktop"
           test -f "$log"
+          if [[ -x /usr/bin/xvfb-run ]]; then
+            bash packaging/build-appimage.sh
+            ./OneVolume-x86_64.AppImage --appimage-extract >/dev/null
+            cmp target/release/onevolume squashfs-root/usr/bin/onevolume
+            GSK_RENDERER=cairo GTK_A11Y=none timeout 120 xvfb-run -a python3 -u ci_restart.py --portable
+            cp OneVolume-x86_64.AppImage* /portable/
+          fi
           SESSION
           LINUX
+      - name: Upload tested portable build
+        if: matrix.image == 'ubuntu:24.04'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OneVolume-x86_64
+          path: ${{ runner.temp }}/portable/OneVolume-x86_64.AppImage*
+          if-no-files-found: error
+          retention-days: 14
